@@ -22,7 +22,7 @@ func TestSourceReplacementAndGroupedActions(t *testing.T) {
 	defer w.Close()
 	local := t.TempDir()
 	d := &desktop{window: w, lang: "zh", selected: -1, cfg: settings.Config{
-		Preferences: settings.Preferences{RuleDirectory: local, Repository: "org/rules"},
+		Preferences: settings.Preferences{RuleDirectory: local, GitHubRepository: "org/rules"},
 	}}
 	w.SetContent(d.content())
 

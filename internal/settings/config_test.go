@@ -11,9 +11,9 @@ func TestConfigSourcesRelativeToConfigDirectory(t *testing.T) {
 	t.Setenv("LANG", "en")
 	for _, tc := range []struct{ data, source, lang string }{
 		{`{"ruleDirectory":"规则/java","lang":"zh"}`, filepath.Join(filepath.Dir(path), "规则", "java"), "zh"},
-		{`{"repository":"https://github.com/example/tools"}`, "https://github.com/example/tools", "en"},
-		{`{"repository":"example/tools"}`, "https://github.com/example/tools", "en"},
-		{`{"repository":"my-rules"}`, "https://github.com/my-rules", "en"},
+		{`{"githubRepository":"https://github.com/example/tools"}`, "https://github.com/example/tools", "en"},
+		{`{"githubRepository":"example/tools"}`, "https://github.com/example/tools", "en"},
+		{`{"githubRepository":"my-rules"}`, "https://github.com/my-rules", "en"},
 		{`{"ruleDirectory":"tools/local"}`, filepath.Join(filepath.Dir(path), "tools", "local"), "en"},
 		{`{"ruleDirectory":"./tools/missing"}`, filepath.Join(filepath.Dir(path), "tools", "missing"), "en"},
 	} {
@@ -40,7 +40,7 @@ func TestNoImplicitRuleSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "scriptpanel.json")
-	for _, data := range []string{"{}", `{"ruleDirectory":"","repository":""}`, `{"rules":"legacy-scripts"}`} {
+	for _, data := range []string{"{}", `{"ruleDirectory":"","githubRepository":""}`, `{"rules":"legacy-scripts"}`, `{"repository":"org/old"}`} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}

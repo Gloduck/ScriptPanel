@@ -86,7 +86,7 @@ func TestPrivateGitHubCLI(t *testing.T) {
 		{"single-raw", "", "https://raw.githubusercontent.com/example-owner/test-private-rules/main/first.yaml", "test-private-access", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := fmt.Sprintf(`{"repository":%q,"lang":"zh"}`, tc.config)
+			cfg := fmt.Sprintf(`{"githubRepository":%q,"lang":"zh"}`, tc.config)
 			if err := os.WriteFile(filepath.Join(binDir, "scriptpanel.json"), []byte(cfg), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,7 @@ func TestPrivateGitHubCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := filepath.Join(dir, "settings.json")
-		data := []byte(`{"ruleDirectory":"./local.yaml","repository":"example-owner/test-private-rules","githubToken":"test-private-access","lang":"zh"}`)
+		data := []byte(`{"ruleDirectory":"./local.yaml","githubRepository":"example-owner/test-private-rules","githubToken":"test-private-access","lang":"zh"}`)
 		if err := os.WriteFile(cfg, data, 0600); err != nil {
 			t.Fatal(err)
 		}

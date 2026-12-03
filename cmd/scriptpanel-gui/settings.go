@@ -33,7 +33,7 @@ func (d *desktop) openSettings() {
 	token.SetText(d.cfg.GitHubToken)
 	repo := widget.NewEntry()
 	repo.SetPlaceHolder(d.tr("仓库名 或 所有者/仓库名", "Repository or owner/repository"))
-	repo.SetText(d.cfg.Repository)
+	repo.SetText(d.cfg.GitHubRepository)
 
 	form := widget.NewForm(
 		widget.NewFormItem(d.tr("日志等级", "Log level"), level),
@@ -55,9 +55,9 @@ func (d *desktop) openSettings() {
 				return
 			}
 		}
-		p := settings.Preferences{LogLevel: level.Selected, RuleDirectory: directory.Text, GitHubToken: token.Text, Repository: name}
+		p := settings.Preferences{LogLevel: level.Selected, RuleDirectory: directory.Text, GitHubToken: token.Text, GitHubRepository: name}
 		if err := d.applyPreferences(p); err != nil {
-			setLabel(problem, d.tr("设置保存失败，请检查配置目录是否可写后重试。", "Could not save settings. Check that the configuration folder is writable and try again."))
+			setLabel(problem, d.tr("设置保存失败。请检查配置文件格式和软件所在目录的写入权限。", "Could not save settings. Check the config file format and write access to the application folder."))
 			return
 		}
 		panel.Hide()

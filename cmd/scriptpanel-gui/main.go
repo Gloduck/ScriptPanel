@@ -176,7 +176,7 @@ func (d *desktop) pickSource(f engine.Field) {
 
 func (d *desktop) openGitHub() {
 	repository := widget.NewEntry()
-	repository.SetText(d.cfg.Repository)
+	repository.SetText(d.cfg.GitHubRepository)
 	repository.SetPlaceHolder(d.tr("仓库名 或 所有者/仓库名", "Repository or owner/repository"))
 	repository.Validator = func(value string) error {
 		if _, err := engine.GitHubSource(value); err != nil {
@@ -226,13 +226,9 @@ func (d *desktop) load(source string) {
 }
 
 func (d *desktop) applyPreferences(p settings.Preferences) error {
-	if err := settings.SavePreferences(p); err != nil {
-		desktopLog.Logf(logging.Error, "保存设置失败: %s", engine.DiagnosticText(err))
-		return err
-	}
-	cfg, err := settings.Load()
+	cfg, err := d.cfg.SavePreferences(p)
 	if err != nil {
-		desktopLog.Logf(logging.Error, "读取设置失败: %s", engine.DiagnosticText(err))
+		desktopLog.Logf(logging.Error, "保存设置失败: %s", engine.DiagnosticText(err))
 		return err
 	}
 	previous := d.cfg

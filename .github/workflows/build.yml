@@ -39,9 +39,8 @@ jobs:
             bundle="$out_dir/ScriptPanel.app"
             mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
             cp cmd/scriptpanel-gui/assets/Info.plist "$bundle/Contents/"
-            cp cmd/scriptpanel-gui/assets/scriptpanel.icns "$out_dir/scriptpanel.json" "$bundle/Contents/Resources/"
+            cp cmd/scriptpanel-gui/assets/scriptpanel.icns "$bundle/Contents/Resources/"
             cp "$out_dir/scriptpanel-gui" "$bundle/Contents/MacOS/"
-            ln -s ../Resources/scriptpanel.json "$bundle/Contents/MacOS/scriptpanel.json"
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
             files+=(ScriptPanel.app)

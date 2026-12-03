@@ -559,6 +559,75 @@ functions:
 	}
 }
 
+func TestCLIDefaultConfigSelection(t *testing.T) {
+	f := setup(t)
+	app := filepath.Join(f.dir, filepath.Base(cli))
+	executable, err := os.ReadFile(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(app, executable, 0700); err != nil {
+		t.Fatal(err)
+	}
+	userRoot := t.TempDir()
+	for _, key := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(key, userRoot)
+	}
+	configRoot, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(configRoot+string(filepath.Separator), userRoot+string(filepath.Separator)) {
+		t.Fatalf("用户配置目录未隔离：%q", configRoot)
+	}
+	userDir := filepath.Join(configRoot, "ScriptPanel")
+	if err := os.MkdirAll(userDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	user := fixture{t: t, dir: userDir}
+	user.write("settings.json", "{")
+	user.write("user.yaml", "id: user\nfunctions: []\n")
+	userFile := user.write("scriptpanel.json", `{"ruleDirectory":"user.yaml","lang":"en"}`)
+	sidecar := f.write("scriptpanel.json", "{}")
+	f.write("explicit.yaml", "id: explicit\nfunctions: []\n")
+	explicit := f.write("explicit.json", `{"ruleDirectory":"explicit.yaml","lang":"en"}`)
+	cwd := t.TempDir()
+	run := func(ok bool, args ...string) (string, string) {
+		t.Helper()
+		cmd := exec.Command(app, append([]string{"list"}, args...)...)
+		cmd.Dir = cwd
+		var diag bytes.Buffer
+		cmd.Stderr = &diag
+		out, err := cmd.Output()
+		if (err == nil) != ok {
+			t.Fatalf("%v: %v，stdout=%q，stderr=%q", args, err, out, diag.String())
+		}
+		return string(out), diag.String()
+	}
+	if out, _ := run(true); out != "" {
+		t.Fatalf("软件旁的空配置不应合并用户规则：%q", out)
+	}
+	f.write("scriptpanel.json", "{")
+	if _, diag := run(false); !strings.Contains(diag, sidecar) {
+		t.Fatalf("损坏的软件配置未返回其路径：%q", diag)
+	}
+	if out, _ := run(true, "--config", explicit); !strings.HasPrefix(out, "explicit  ") {
+		t.Fatalf("显式配置未隔离损坏的软件配置：%q", out)
+	}
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run(true); !strings.HasPrefix(out, "user  ") {
+		t.Fatalf("缺少软件配置时未读取用户配置：%q", out)
+	}
+	if err := os.Remove(userFile); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run(true); out != "" {
+		t.Fatalf("缺少新配置时不应读取旧文件：%q", out)
+	}
+}
+
 func TestCLIConfigFromAnotherDirectory(t *testing.T) {
 	configDir := setup(t)
 	work := setup(t)

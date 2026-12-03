@@ -285,9 +285,9 @@ func execute(args []string) error {
 		}
 	}
 	if len(sources) == 0 {
-		message := "No rule source selected. Use --rules or set ruleDirectory or repository in the configuration file."
+		message := "No rule source selected. Use --rules or set ruleDirectory or githubRepository in the configuration file."
 		if strings.HasPrefix(strings.ToLower(opts.Lang), "zh") {
-			message = "尚未选择规则来源。请使用 --rules 指定，或在配置文件中设置 ruleDirectory 或 repository。"
+			message = "尚未选择规则来源。请使用 --rules 指定，或在配置文件中设置 ruleDirectory 或 githubRepository。"
 		}
 		if opts.action == "run" {
 			return errors.New(message)

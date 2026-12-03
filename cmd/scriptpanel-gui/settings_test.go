@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,6 +22,27 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 	for _, key := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
 		t.Setenv(key, base)
 	}
+	userConfig, err := settings.PreferencesPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(userConfig, base+string(filepath.Separator)) {
+		t.Fatalf("用户配置目录未隔离：%q", userConfig)
+	}
+	if err := os.MkdirAll(filepath.Dir(userConfig), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const initialConfig = `{"lang":"en","githubToken":"initial-test-token"}`
+	if err := os.WriteFile(userConfig, []byte(initialConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settingsDir := filepath.Join(base, "software")
+	executable := filepath.Join(settingsDir, "scriptpanel-gui")
+	preferenceFile := filepath.Join(settingsDir, "scriptpanel.json")
+	cfg, err := settings.LoadForExecutable(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
 	logBefore := desktopLog
 	desktopLog = logging.New(io.Discard, "", 0)
 	t.Cleanup(func() { desktopLog = logBefore })
@@ -29,7 +51,7 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 	defer a.Quit()
 	w := a.NewWindow("Settings")
 	defer w.Close()
-	d := &desktop{window: w, lang: "en", cfg: settings.Config{Preferences: settings.Preferences{GitHubToken: "initial-test-token"}}}
+	d := &desktop{window: w, lang: "en", cfg: cfg}
 	w.SetContent(d.content())
 	w.Resize(fyne.NewSize(720, 440))
 	w.Show()
@@ -51,10 +73,6 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 		t.Fatal("选择目录后未返回设置并带入路径")
 	}
 	test.Tap(button(panel, "Cancel"))
-	preferenceFile, err := settings.PreferencesPath()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := os.Stat(preferenceFile); !os.IsNotExist(err) || d.cfg.RuleDirectory != "" {
 		t.Fatal("取消修改了设置")
 	}
@@ -85,10 +103,6 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 
 	repo.SetText("org/saved")
 	requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Path to a folder or a rule file" }).SetText(base)
-	settingsDir := filepath.Dir(preferenceFile)
-	if err := os.MkdirAll(filepath.Dir(settingsDir), 0700); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(settingsDir, []byte("blocked"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +113,15 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 	if err := os.Remove(settingsDir); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(settingsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	test.Tap(save)
-	cfg, err := settings.Load()
-	if err != nil || w.Canvas().Overlays().Top() != nil || cfg.LogLevel != "warn" || cfg.GitHubToken != "new-test-token" || d.cfg.GitHubToken != cfg.GitHubToken || desktopLog.Enabled(logging.Info) || !desktopLog.Enabled(logging.Warn) {
+	cfg, err = settings.LoadForExecutable(executable)
+	if data, err := os.ReadFile(userConfig); err != nil || string(data) != initialConfig {
+		t.Fatalf("保存修改了用户配置：%q, %v", data, err)
+	}
+	if err != nil || w.Canvas().Overlays().Top() != nil || cfg.LogLevel != "warn" || cfg.Lang != "en" || cfg.GitHubToken != "new-test-token" || d.cfg.GitHubToken != cfg.GitHubToken || desktopLog.Enabled(logging.Info) || !desktopLog.Enabled(logging.Warn) {
 		t.Fatalf("设置没有保存或生效，错误 %v", err)
 	}
 	if len(d.sourceButtons.Objects) != 2 || len(d.rules) != 0 || d.cancelSource != nil {
@@ -116,6 +136,46 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 	}
 }
 
+func TestSettingsSavesGitHubRepositoryInEmptyConfig(t *testing.T) {
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "scriptpanel.json")
+	if err := os.WriteFile(configFile, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := settings.LoadForExecutable(filepath.Join(dir, "scriptpanel-gui"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logBefore := desktopLog
+	desktopLog = logging.New(io.Discard, "", 0)
+	t.Cleanup(func() { desktopLog = logBefore })
+	a := test.NewApp()
+	defer a.Quit()
+	w := a.NewWindow("Settings")
+	defer w.Close()
+	d := &desktop{window: w, lang: "en", cfg: cfg}
+	w.SetContent(d.content())
+	test.Tap(requirePickerControl(t, w.Content(), func(b *widget.Button) bool { return b.Text == "Settings" }))
+	panel := w.Canvas().Overlays().Top()
+	repo := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
+	repo.SetText("org/saved")
+	test.Tap(requirePickerControl(t, panel, func(b *widget.Button) bool { return b.Text == "Save" }))
+	if w.Canvas().Overlays().Top() != nil || d.cfg.GitHubRepository != "org/saved" {
+		t.Fatal("设置窗口未保存 GitHub 仓库")
+	}
+	data, err := os.ReadFile(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["githubRepository"]) != `"org/saved"` || fields["repository"] != nil {
+		t.Fatalf("保存后的 GitHub 仓库键有误：%s", data)
+	}
+}
+
 func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
@@ -123,7 +183,7 @@ func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
 	defer w.Close()
 	local := t.TempDir()
 	d := &desktop{window: w, lang: "en", browseDir: t.TempDir(), cfg: settings.Config{Preferences: settings.Preferences{
-		GitHubToken: "saved-test-token", RuleDirectory: local, Repository: "org/two",
+		GitHubToken: "saved-test-token", RuleDirectory: local, GitHubRepository: "org/two",
 	}}}
 	w.SetContent(d.content())
 	w.Resize(fyne.NewSize(680, 440))

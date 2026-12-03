@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,128 +28,238 @@ func privateTestPath(t *testing.T) string {
 	return path
 }
 
-func TestPreferencesMergeAndExplicitConfigIsolation(t *testing.T) {
-	path := privateTestPath(t)
-	sidecar := filepath.Join(t.TempDir(), "scriptpanel.json")
-	data := `{"ruleDirectory":"./bundled","lang":"fr","logLevel":"debug","repository":"org/tools"}`
-	if err := os.WriteFile(sidecar, []byte(data), 0600); err != nil {
+func TestConfigSelectionDoesNotMerge(t *testing.T) {
+	user := privateTestPath(t)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "scriptpanel")
+	sidecar := filepath.Join(dir, "scriptpanel.json")
+	t.Setenv("LANG", "en")
+	if err := os.MkdirAll(filepath.Dir(user), 0700); err != nil {
 		t.Fatal(err)
 	}
-	base := filepath.Dir(sidecar)
-	readMerged := func() Config {
+	writeTestConfig(t, user, `{"ruleDirectory":"./user","lang":"fr","logLevel":"warn","githubRepository":"org/user"}`)
+	writeTestConfig(t, filepath.Join(filepath.Dir(user), "settings.json"), "{")
+	read := func() Config {
 		t.Helper()
-		cfg, err := loadFiles(true, sidecar, path)
+		cfg, err := LoadForExecutable(exe)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return cfg
 	}
-	defaults := []string{filepath.Join(base, "bundled"), "https://github.com/org/tools"}
-	if cfg := readMerged(); cfg.Lang != "fr" || cfg.LogLevel != "debug" || !slices.Equal(cfg.Sources(), defaults) {
-		t.Fatal("发行配置的语言、日志等级或规则来源丢失")
+	if cfg := read(); cfg.Lang != "fr" || cfg.LogLevel != "warn" ||
+		!slices.Equal(cfg.Sources(), []string{filepath.Join(filepath.Dir(user), "user"), "https://github.com/org/user"}) {
+		t.Fatalf("缺少软件配置时得到 %+v", cfg)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	writeTestConfig(t, sidecar, `{"ruleDirectory":"./bundled"}`)
+	if cfg := read(); cfg.Lang != "en" || cfg.LogLevel != "info" ||
+		!slices.Equal(cfg.Sources(), []string{filepath.Join(dir, "bundled")}) {
+		t.Fatalf("软件配置混入用户字段：%+v", cfg)
+	}
+	writeTestConfig(t, sidecar, "{")
+	if _, err := LoadForExecutable(exe); err == nil || !strings.Contains(err.Error(), sidecar) {
+		t.Fatalf("损坏的软件配置应失败，返回 %v", err)
+	}
+	explicit := filepath.Join(t.TempDir(), "chosen.json")
+	writeTestConfig(t, explicit, `{"lang":"ja"}`)
+	if cfg, err := LoadFrom(explicit); err != nil || cfg.Lang != "ja" || len(cfg.Sources()) != 0 {
+		t.Fatalf("显式配置受到默认配置影响：%+v, %v", cfg, err)
+	}
+	if err := os.Remove(sidecar); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"logLevel":"warn"}`), 0600); err != nil {
+	writeTestConfig(t, user, "{")
+	if _, err := LoadForExecutable(exe); err == nil || !strings.Contains(err.Error(), user) {
+		t.Fatalf("损坏的用户配置应失败，返回 %v", err)
+	}
+	if err := os.Remove(user); err != nil {
 		t.Fatal(err)
 	}
-	if cfg := readMerged(); cfg.LogLevel != "warn" || !slices.Equal(cfg.Sources(), defaults) {
-		t.Fatal("缺省的个人字段未沿用发行配置")
-	}
-	p := Preferences{
-		LogLevel: " ERROR ", RuleDirectory: "personal", GitHubToken: "test-prefs-only",
-		Repository: " org/other?path=rules ",
-	}
-	if err := SavePreferences(p); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{filepath.Join(filepath.Dir(path), "personal"), "https://github.com/org/other?path=rules"}
-	if cfg := readMerged(); cfg.GitHubToken != p.GitHubToken || cfg.LogLevel != "error" || cfg.Lang != "fr" || !slices.Equal(cfg.Sources(), want) {
-		t.Fatal("合并后的来源、令牌或语言不符合预期")
-	}
-	explicit, err := LoadFrom(sidecar)
-	if err != nil || explicit.GitHubToken != "" || !slices.Equal(explicit.Sources(), defaults) {
-		t.Fatal("显式配置受到个人偏好影响")
-	}
-	if err := SavePreferences(Preferences{}); err != nil {
-		t.Fatal(err)
-	}
-	if cfg := readMerged(); cfg.LogLevel != "info" || cfg.GitHubToken != "" || len(cfg.Sources()) != 0 {
-		t.Fatal("清空目录、仓库和令牌后仍沿用了旧配置")
-	}
-	if unchanged, err := os.ReadFile(sidecar); err != nil || string(unchanged) != data {
-		t.Fatal("保存个人偏好修改了发行配置")
+	if cfg := read(); cfg.Lang != "en" || cfg.LogLevel != "info" || len(cfg.Sources()) != 0 {
+		t.Fatalf("缺少新配置时得到 %+v", cfg)
 	}
 }
 
-func TestPrivatePreferencesWritesAndValidation(t *testing.T) {
-	path := privateTestPath(t)
-	p := Preferences{GitHubToken: "synthetic-personal-token", Repository: "owner/repo"}
-	if err := SavePreferences(p); err != nil {
+func TestSavePreferencesTargetsSoftwareConfig(t *testing.T) {
+	user := privateTestPath(t)
+	software := t.TempDir()
+	exe := filepath.Join(software, "scriptpanel")
+	sidecar := filepath.Join(software, "scriptpanel.json")
+	const initial = `{"lang":"fr","ruleDirectory":"./rules","githubToken":"before"}`
+	if err := os.MkdirAll(filepath.Dir(user), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" {
-		for name, want := range map[string]os.FileMode{filepath.Dir(path): 0700, path: 0600} {
-			info, err := os.Stat(name)
-			if err != nil || info.Mode().Perm() != want {
-				t.Fatalf("个人设置未以 %o 权限保存", want)
-			}
-		}
-	}
-	old, err := os.ReadFile(path)
+	writeTestConfig(t, user, initial)
+	cfg, err := LoadForExecutable(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(old), `"repositories"`) || !strings.Contains(string(old), `"repository": "owner/repo"`) {
-		t.Fatal("保存的配置应只包含单个仓库字段")
+	prefs := cfg.Preferences
+	prefs.LogLevel = " WARN "
+	prefs.GitHubRepository = " owner/repo "
+	prefs.GitHubToken = "synthetic-personal-token"
+	saved, err := cfg.SavePreferences(prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Lang != "fr" || saved.LogLevel != "warn" || saved.GitHubToken != prefs.GitHubToken ||
+		saved.RuleDirectory != filepath.Join(filepath.Dir(user), "rules") || saved.GitHubRepository != "owner/repo" {
+		t.Fatalf("保存后有效设置有误：%+v", saved)
+	}
+	loaded, err := LoadForExecutable(exe)
+	if err != nil || loaded.Lang != saved.Lang || loaded.Preferences != saved.Preferences {
+		t.Fatalf("重新加载结果与保存结果不一致：%+v, %v", loaded, err)
+	}
+	if data, err := os.ReadFile(user); err != nil || string(data) != initial {
+		t.Fatalf("用户配置未保留：%q, %v", data, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(sidecar)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("软件旁配置未以 0600 权限保存：%v, %v", info, err)
+		}
+	}
+	old, err := os.ReadFile(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(old, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["githubRepository"]) != `"owner/repo"` || fields["repository"] != nil {
+		t.Fatalf("软件旁配置的 GitHub 仓库键有误：%s", old)
 	}
 	for _, invalid := range []Preferences{
-		{LogLevel: p.GitHubToken},
-		{Repository: "https://user:" + p.GitHubToken + "@github.com/o/r"},
+		{LogLevel: prefs.GitHubToken},
+		{GitHubRepository: "https://user:" + prefs.GitHubToken + "@github.com/o/r"},
 	} {
-		err := SavePreferences(invalid)
-		if err == nil || strings.Contains(err.Error(), p.GitHubToken) {
+		_, err := saved.SavePreferences(invalid)
+		if err == nil || strings.Contains(err.Error(), prefs.GitHubToken) {
 			t.Fatal("非法设置未被安全拒绝")
 		}
 	}
-	current, err := os.ReadFile(path)
-	if err != nil || string(current) != string(old) {
-		t.Fatal("保存失败后原始偏好有变化")
+	if current, err := os.ReadFile(sidecar); err != nil || string(current) != string(old) {
+		t.Fatal("保存失败后原软件配置有变化")
 	}
 }
 
-func TestPreferencesDirectoryRelativeToDeclaringFile(t *testing.T) {
-	path := privateTestPath(t)
-	sidecar := filepath.Join(t.TempDir(), "scriptpanel.json")
-	if err := os.WriteFile(sidecar, []byte(`{"ruleDirectory":"bundled"}`), 0600); err != nil {
+func TestSaveLogLevelPreservesSoftwareConfigFields(t *testing.T) {
+	privateTestPath(t)
+	t.Setenv("LANG", "fr")
+	root := t.TempDir()
+	exe := filepath.Join(root, "scriptpanel")
+	path := filepath.Join(root, "scriptpanel.json")
+	writeTestConfig(t, path, `{"ruleDirectory":"./rules","future":{"enabled":true}}`)
+	cfg, err := LoadForExecutable(exe)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := loadFiles(true, sidecar, path)
-	if err != nil || cfg.RuleDirectory != filepath.Join(filepath.Dir(sidecar), "bundled") || cfg.LogLevel != "info" {
-		t.Fatal("发行配置目录解析或默认日志等级错误")
+	if cfg.Lang != "fr" || cfg.RuleDirectory != filepath.Join(root, "rules") {
+		t.Fatalf("保存前的有效配置有误：语言 %q，目录 %q", cfg.Lang, cfg.RuleDirectory)
+	}
+	prefs := cfg.Preferences
+	prefs.LogLevel = "warn"
+	if _, err := cfg.SavePreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]json.RawMessage
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	var future struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(saved["future"], &future); err != nil || !future.Enabled ||
+		string(saved["ruleDirectory"]) != `"./rules"` || string(saved["logLevel"]) != `"warn"` {
+		t.Fatalf("保存日志等级改动了相对路径或扩展字段：%s，错误 %v", data, err)
+	}
+	if _, persisted := saved["lang"]; persisted {
+		t.Fatalf("环境推导的语言被写入配置：%s", data)
+	}
+	t.Setenv("LANG", "zh")
+	if got, err := LoadForExecutable(exe); err != nil || got.Lang != "zh" {
+		t.Fatalf("修改 LANG 后语言应随环境改变：%q，错误 %v", got.Lang, err)
+	}
+}
+
+func TestSaveGitHubRepositoryRemovesLegacyKey(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "scriptpanel")
+	path := filepath.Join(root, "scriptpanel.json")
+	writeTestConfig(t, path, `{"repository":"org/old","RePoSiToRy":"org/older","future":{"enabled":true}}`)
+	cfg, err := LoadForExecutable(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitHubRepository != "" {
+		t.Fatalf("旧键不应提供 GitHub 仓库：%q", cfg.GitHubRepository)
+	}
+	prefs := cfg.Preferences
+	prefs.GitHubRepository = "org/current"
+	if _, err := cfg.SavePreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]json.RawMessage
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	var future struct {
+		Enabled bool `json:"enabled"`
+	}
+	for key := range saved {
+		if strings.EqualFold(key, "repository") {
+			t.Fatalf("保存后仍有旧仓库键 %q：%s", key, data)
+		}
+	}
+	if err := json.Unmarshal(saved["future"], &future); err != nil || !future.Enabled ||
+		string(saved["githubRepository"]) != `"org/current"` {
+		t.Fatalf("新仓库键或无关字段有误：%s，错误 %v", data, err)
+	}
+}
+
+func TestSidecarPathOutsideMacBundle(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "ScriptPanel.app")
+	inside := filepath.Join(app, "Contents", "MacOS", "scriptpanel-gui")
+	if got, want := sidecarPath(inside, "darwin"), filepath.Join(root, "scriptpanel.json"); got != want {
+		t.Fatalf("macOS 应用包配置位置 = %q，期望 %q", got, want)
+	}
+	standalone := filepath.Join(root, "bin", "scriptpanel")
+	if got, want := sidecarPath(standalone, "darwin"), filepath.Join(filepath.Dir(standalone), "scriptpanel.json"); got != want {
+		t.Fatalf("macOS 单独程序配置位置 = %q，期望 %q", got, want)
+	}
+	if got, want := sidecarPath(inside, "linux"), filepath.Join(filepath.Dir(inside), "scriptpanel.json"); got != want {
+		t.Fatalf("其他平台应按程序目录取配置：%q，期望 %q", got, want)
 	}
 }
 
 func TestLegacySourceFieldsCannotOverrideCurrentSources(t *testing.T) {
-	sidecar := filepath.Join(t.TempDir(), "scriptpanel.json")
-	path := privateTestPath(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(`{"rules":"./obsolete","repositories":["org/old","org/another"]}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "scriptpanel.json")
+	writeTestConfig(t, path, `{"rules":"./obsolete","repositories":["org/old","org/another"]}`)
 	cfg, err := LoadFrom(path)
 	if err != nil || len(cfg.Sources()) != 0 {
 		t.Fatalf("仅设置旧字段时来源为 %v，错误 %v", cfg.Sources(), err)
 	}
-	if err := os.WriteFile(sidecar, []byte(`{"ruleDirectory":"./local","repository":"org/current"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err = loadFiles(true, sidecar, path)
-	want := []string{filepath.Join(filepath.Dir(sidecar), "local"), "https://github.com/org/current"}
+	writeTestConfig(t, path, `{"rules":"./obsolete","repositories":["org/old"],"repository":"org/old","ruleDirectory":"./local","githubRepository":"org/current"}`)
+	cfg, err = LoadFrom(path)
+	want := []string{filepath.Join(filepath.Dir(path), "local"), "https://github.com/org/current"}
 	if err != nil || !slices.Equal(cfg.Sources(), want) {
 		t.Fatalf("旧字段覆盖了配置的规则来源：%q, %v", cfg.Sources(), err)
+	}
+}
+
+func writeTestConfig(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
 	}
 }

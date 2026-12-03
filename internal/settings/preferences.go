@@ -12,10 +12,10 @@ import (
 )
 
 type Preferences struct {
-	LogLevel      string `json:"logLevel"`
-	RuleDirectory string `json:"ruleDirectory"`
-	GitHubToken   string `json:"githubToken"`
-	Repository    string `json:"repository"`
+	LogLevel         string `json:"logLevel"`
+	RuleDirectory    string `json:"ruleDirectory"`
+	GitHubToken      string `json:"githubToken"`
+	GitHubRepository string `json:"githubRepository"`
 }
 
 func PreferencesPath() (string, error) {
@@ -23,7 +23,7 @@ func PreferencesPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "ScriptPanel", "settings.json"), nil
+	return filepath.Abs(filepath.Join(root, "ScriptPanel", configName))
 }
 
 func (p *Preferences) normalize() error {
@@ -33,37 +33,95 @@ func (p *Preferences) normalize() error {
 	}
 	p.LogLevel = level
 	p.GitHubToken = strings.TrimSpace(p.GitHubToken)
-	p.Repository = strings.TrimSpace(p.Repository)
-	if p.Repository != "" {
-		if _, err := engine.GitHubSource(p.Repository); err != nil {
+	p.GitHubRepository = strings.TrimSpace(p.GitHubRepository)
+	if p.GitHubRepository != "" {
+		if _, err := engine.GitHubSource(p.GitHubRepository); err != nil {
 			return fmt.Errorf("GitHub 仓库无效，请填写仓库名、所有者/仓库名或 GitHub HTTPS 链接")
 		}
 	}
 	return nil
 }
 
-// SavePreferences 将整份个人偏好写入用户配置目录，空值也会覆盖发行配置。
-func SavePreferences(p Preferences) error {
-	if err := p.normalize(); err != nil {
-		return err
+// SavePreferences 把编辑过的设置写到软件旁，保留当前配置中的其他字段。
+func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
+	if cfg.sidecar == "" {
+		return Config{}, fmt.Errorf("没有软件旁配置的保存路径")
 	}
-	path, err := PreferencesPath()
+	if err := edited.normalize(); err != nil {
+		return Config{}, err
+	}
+	file, err := selectConfig(cfg.sidecar)
 	if err != nil {
-		return err
+		return Config{}, err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+	current, err := file.effective(cfg.sidecar)
+	if err != nil {
+		return Config{}, err
 	}
-	// 临时文件与目标同目录，创建时即为 0600，写入失败时保留旧文件。
-	f, err := os.CreateTemp(dir, ".settings-*")
+	fields := map[string]json.RawMessage{}
+	if file.data != nil {
+		if err := json.Unmarshal(file.data, &fields); err != nil {
+			return Config{}, err
+		}
+	}
+	remove := func(key string) {
+		for existing := range fields {
+			if strings.EqualFold(existing, key) {
+				delete(fields, existing)
+			}
+		}
+	}
+	remove("repository")
+	set := func(key, value string) {
+		// JSON 读取兼容字段名大小写。修改字段时一并替换原有拼法。
+		remove(key)
+		fields[key], _ = json.Marshal(value)
+	}
+	if edited.LogLevel != cfg.LogLevel {
+		set("logLevel", edited.LogLevel)
+	}
+	if edited.GitHubRepository != cfg.GitHubRepository {
+		set("githubRepository", edited.GitHubRepository)
+	}
+	if edited.GitHubToken != cfg.GitHubToken {
+		set("githubToken", edited.GitHubToken)
+	}
+	if edited.RuleDirectory != cfg.RuleDirectory {
+		set("ruleDirectory", edited.RuleDirectory)
+	} else if dir := file.values.RuleDirectory; file.path != cfg.sidecar && dir != "" && !filepath.IsAbs(dir) {
+		// 用户配置转存到软件旁时，相对路径仍指向原来的目录。
+		rebased, err := filepath.Rel(filepath.Dir(cfg.sidecar), current.RuleDirectory)
+		if err != nil {
+			rebased = current.RuleDirectory // Windows 跨卷没有相对路径。
+		}
+		set("ruleDirectory", rebased)
+	}
+	data, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return Config{}, err
+	}
+	next, err := parseConfigFile(cfg.sidecar, data)
+	if err != nil {
+		return Config{}, err
+	}
+	result, err := next.effective(cfg.sidecar)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := writeConfigFile(cfg.sidecar, append(data, '\n')); err != nil {
+		return Config{}, err
+	}
+	return result, nil
+}
+
+func writeConfigFile(path string, data []byte) error {
+	// 同目录临时文件创建时即为 0600，完整写入后再替换目标。
+	f, err := os.CreateTemp(filepath.Dir(path), ".scriptpanel-*.tmp")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	enc := json.NewEncoder(f)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(p); err != nil {
+	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
 	}

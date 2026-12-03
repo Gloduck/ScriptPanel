@@ -7,14 +7,31 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"scriptpanel/internal/engine"
 )
 
 type Config struct {
 	Preferences
-	Lang string `json:"lang"`
+	Lang    string `json:"lang"`
+	sidecar string
+}
+
+const configName = "scriptpanel.json"
+
+func sidecarPath(executable, platform string) string {
+	dir := filepath.Dir(executable)
+	if platform == "darwin" && filepath.Base(dir) == "MacOS" {
+		contents := filepath.Dir(dir)
+		bundle := filepath.Dir(contents)
+		if filepath.Base(contents) == "Contents" && strings.EqualFold(filepath.Ext(bundle), ".app") {
+			dir = filepath.Dir(bundle)
+		}
+	}
+	return filepath.Join(dir, configName)
 }
 
 func DefaultPath() (string, error) {
@@ -22,48 +39,109 @@ func DefaultPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(executable), "scriptpanel.json"), nil
+	return sidecarPath(executable, runtime.GOOS), nil
 }
 
 func Load() (Config, error) {
-	return LoadFrom("")
-}
-
-// LoadFrom 默认在程序配置上叠加个人偏好。指定路径时仅读取该文件。
-func LoadFrom(path string) (Config, error) {
-	if path != "" {
-		path, err := filepath.Abs(path)
-		if err != nil {
-			return Config{}, err
-		}
-		return loadFiles(false, path)
-	}
-	sidecar, err := DefaultPath()
+	executable, err := os.Executable()
 	if err != nil {
 		return Config{}, err
 	}
-	prefs, err := PreferencesPath()
-	if err != nil {
-		// 无个人配置目录的服务账户仍可使用发行配置或命令行指定的规则。
-		return loadFiles(true, sidecar)
-	}
-	return loadFiles(true, sidecar, prefs)
+	return LoadForExecutable(executable)
 }
 
-func loadFiles(optional bool, paths ...string) (Config, error) {
-	var cfg Config
-	for _, path := range paths {
-		fields, err := readConfigFile(path)
-		if optional && errors.Is(err, os.ErrNotExist) {
-			continue
+// LoadForExecutable 按软件位置选择配置，并记录 GUI 的保存位置。
+func LoadForExecutable(executable string) (Config, error) {
+	absolute, err := filepath.Abs(executable)
+	if err != nil {
+		return Config{}, err
+	}
+	path := sidecarPath(absolute, runtime.GOOS)
+	file, err := selectConfig(path)
+	if err != nil {
+		return Config{sidecar: path}, err
+	}
+	return file.effective(path)
+}
+
+// LoadFrom 在显式指定路径时只读取该文件。
+func LoadFrom(path string) (Config, error) {
+	if path == "" {
+		return Load()
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return Config{}, err
+	}
+	file, err := readConfigFile(absolute)
+	if err != nil {
+		return Config{}, err
+	}
+	return file.effective("")
+}
+
+type configFile struct {
+	path   string
+	data   []byte
+	values Config
+}
+
+func selectConfig(sidecar string) (configFile, error) {
+	file, err := readConfigFile(sidecar)
+	if !configMissing(err) {
+		return file, err
+	}
+	userPath, err := PreferencesPath()
+	if err == nil {
+		file, err = readConfigFile(userPath)
+		if !configMissing(err) {
+			return file, err
 		}
-		if err != nil {
-			return Config{}, err
+	}
+	// 无个人配置目录的服务账户也可以使用内置默认值。
+	return configFile{}, nil
+}
+
+func configMissing(err error) bool {
+	// Windows 还把网络不可达归入 os.ErrNotExist。只接受文件或父路径确实缺失。
+	return errors.Is(err, syscall.ENOENT) || (runtime.GOOS == "windows" && errors.Is(err, syscall.ENOTDIR))
+}
+
+func readConfigFile(path string) (configFile, error) {
+	data, err := os.ReadFile(path)
+	if configMissing(err) {
+		// 悬空符号链接是已存在但无法读取的配置，不能跳过。
+		if _, statErr := os.Lstat(path); statErr == nil {
+			return configFile{}, fmt.Errorf("%s: 配置链接的目标不存在", path)
+		} else if !configMissing(statErr) {
+			return configFile{}, statErr
 		}
-		applyConfigFields(&cfg, fields)
+	}
+	if err != nil {
+		return configFile{}, err
+	}
+	return parseConfigFile(path, data)
+}
+
+func parseConfigFile(path string, data []byte) (configFile, error) {
+	var values *Config
+	if err := json.Unmarshal(data, &values); err != nil {
+		return configFile{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if values == nil {
+		return configFile{}, fmt.Errorf("%s: 配置需要 JSON 对象", path)
+	}
+	return configFile{path: path, data: data, values: *values}, nil
+}
+
+func (file configFile) effective(sidecar string) (Config, error) {
+	cfg := file.values
+	cfg.sidecar = sidecar
+	if dir := cfg.RuleDirectory; dir != "" && !filepath.IsAbs(dir) {
+		cfg.RuleDirectory = filepath.Join(filepath.Dir(file.path), dir)
 	}
 	if err := cfg.Preferences.normalize(); err != nil {
-		return Config{}, err
+		return Config{sidecar: sidecar}, fmt.Errorf("%s: %w", file.path, err)
 	}
 	if cfg.Lang == "" {
 		cfg.Lang = os.Getenv("LANG")
@@ -74,61 +152,15 @@ func loadFiles(optional bool, paths ...string) (Config, error) {
 	return cfg, nil
 }
 
-// 指针字段区分缺省与显式清空，个人配置可用空字符串清除发行配置中的字段。
-type configFields struct {
-	Lang          *string `json:"lang"`
-	LogLevel      *string `json:"logLevel"`
-	RuleDirectory *string `json:"ruleDirectory"`
-	GitHubToken   *string `json:"githubToken"`
-	Repository    *string `json:"repository"`
-}
-
-func readConfigFile(path string) (*configFields, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var fields *configFields
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if fields == nil {
-		return nil, fmt.Errorf("%s: 配置需要 JSON 对象", path)
-	}
-	// 每个本地规则目录以声明它的文件为基准解析。
-	if dir := fields.RuleDirectory; dir != nil && *dir != "" && !filepath.IsAbs(*dir) {
-		*dir = filepath.Join(filepath.Dir(path), *dir)
-	}
-	return fields, nil
-}
-
-func applyConfigFields(cfg *Config, fields *configFields) {
-	if fields.Lang != nil {
-		cfg.Lang = *fields.Lang
-	}
-	if fields.LogLevel != nil {
-		cfg.LogLevel = *fields.LogLevel
-	}
-	if fields.RuleDirectory != nil {
-		cfg.RuleDirectory = *fields.RuleDirectory
-	}
-	if fields.GitHubToken != nil {
-		cfg.GitHubToken = *fields.GitHubToken
-	}
-	if fields.Repository != nil {
-		cfg.Repository = *fields.Repository
-	}
-}
-
 // Sources 返回当前配置指定的本地和远程规则来源，顺序与首页按钮一致。
 func (cfg Config) Sources() []string {
 	var sources []string
 	if cfg.RuleDirectory != "" {
 		sources = append(sources, cfg.RuleDirectory)
 	}
-	if cfg.Repository != "" {
+	if cfg.GitHubRepository != "" {
 		// 加载及保存配置时已校验仓库。转为 URL，避免与同名本地目录混淆。
-		if source, err := engine.GitHubSource(cfg.Repository); err == nil {
+		if source, err := engine.GitHubSource(cfg.GitHubRepository); err == nil {
 			sources = append(sources, source)
 		}
 	}

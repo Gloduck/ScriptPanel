@@ -46,17 +46,20 @@ Run options:
 	}
 	fmt.Println(`
 Paths on the command line are relative to the current working directory.
-Use ruleDirectory for local rules and repository for GitHub in a config.
+Use ruleDirectory for local rules and githubRepository for GitHub in a config.
 Relative ruleDirectory paths are resolved from that config's directory.
-By default, scriptpanel.json is optional and lives beside the executable.
-Personal settings override it. An explicit --config uses only the selected file.
+ScriptPanel first looks for scriptpanel.json beside the executable (beside the
+.app bundle on macOS). Only if it is missing does ScriptPanel check the user
+configuration directory. An unreadable or invalid config reports an error.
+If both files are missing, built-in defaults apply. An explicit --config reads
+only the selected file.
 For private GitHub repositories, use a saved token, GH_TOKEN or GITHUB_TOKEN.
 Exit status: 0 on success or help, 1 on error or cancellation.`)
 	if path, err := settings.DefaultPath(); err == nil {
 		fmt.Printf("Default config path: %s\n", path)
 	}
 	if path, err := settings.PreferencesPath(); err == nil {
-		fmt.Printf("Personal settings path: %s\n", path)
+		fmt.Printf("Fallback config path: %s\n", path)
 	}
 }
 
