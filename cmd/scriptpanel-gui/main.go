@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
 	"slices"
@@ -19,6 +20,9 @@ import (
 	"scriptpanel/internal/settings"
 	"scriptpanel/internal/tools"
 )
+
+//go:embed assets/scriptpanel.png
+var applicationIcon []byte
 
 type desktop struct {
 	window                            fyne.Window
@@ -513,6 +517,7 @@ func main() {
 		defer logFile.Close()
 	}
 	a := app.NewWithID("org.scriptpanel.desktop")
+	a.SetIcon(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
 	w := a.NewWindow("ScriptPanel")
 	d := &desktop{window: w, lang: *locale, selected: -1, cfg: config}
 	w.SetContent(d.content())

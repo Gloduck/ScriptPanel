@@ -34,7 +34,19 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$out_dir/scriptpanel$suffix" ./cmd/scriptpanel
           go build -trimpath -ldflags="$gui_flags" -o "$out_dir/scriptpanel-gui$suffix" ./cmd/scriptpanel-gui
           cp scriptpanel.json "$out_dir/"
-          tar -czf ScriptPanel.tar.gz -C "$out_dir" "scriptpanel$suffix" "scriptpanel-gui$suffix" scriptpanel.json
+          files=("scriptpanel$suffix" "scriptpanel-gui$suffix" scriptpanel.json)
+          if [[ "$target_os" == macos ]]; then
+            bundle="$out_dir/ScriptPanel.app"
+            mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+            cp cmd/scriptpanel-gui/assets/Info.plist "$bundle/Contents/"
+            cp cmd/scriptpanel-gui/assets/scriptpanel.icns "$out_dir/scriptpanel.json" "$bundle/Contents/Resources/"
+            cp "$out_dir/scriptpanel-gui" "$bundle/Contents/MacOS/"
+            ln -s ../Resources/scriptpanel.json "$bundle/Contents/MacOS/scriptpanel.json"
+            codesign --force --sign - "$bundle"
+            codesign --verify --strict "$bundle"
+            files+=(ScriptPanel.app)
+          fi
+          tar -czf ScriptPanel.tar.gz -C "$out_dir" "${files[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: ScriptPanel-${{ runner.os }}-${{ runner.arch }}

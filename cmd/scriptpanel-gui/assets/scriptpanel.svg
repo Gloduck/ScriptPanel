@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <title>ScriptPanel</title>
+  <defs>
+    <linearGradient id="tab" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#71F0CC"/>
+      <stop offset="1" stop-color="#25A79E"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#23495A"/>
+      <stop offset="1" stop-color="#112837"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tab)" stroke="#163946" stroke-width="3"
+        d="M23 9h28c5 0 7 1 10 5l5 6h31c9 0 15 6 15 15v54c0 9-6 15-15 15H23c-9 0-15-6-15-15V24c0-9 6-15 15-15Z"/>
+  <rect x="17" y="30" width="105" height="89" rx="17" fill="#102937"/>
+  <rect x="18.5" y="29.5" width="102" height="85" rx="15.5"
+        fill="url(#panel)" stroke="#355C68" stroke-width="3"/>
+  <path d="m44 54 18 17-18 17" fill="none" stroke="#F4F9EE"
+        stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="69" y="83" width="27" height="10" rx="4" fill="#FFBA70"/>
+</svg>
