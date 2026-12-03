@@ -1,0 +1,13 @@
+# 构建、打包和测试产物
+/dist/
+*.test
+*.test.exe
+/coverage.out
+
+# 本机开发配置、凭据和自测规则
+/.idea/
+.DS_Store
+/.env
+/.env.local
+/env.ini
+AGENTS.md

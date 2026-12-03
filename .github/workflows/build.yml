@@ -1,0 +1,41 @@
+name: Build native binaries
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev
+      - run: go test -tags ci ./...
+      - name: Package CLI, desktop and configuration
+        run: |
+          target_os=$(go env GOOS)
+          if [[ "$target_os" == darwin ]]; then target_os=macos; fi
+          out_dir="dist/$target_os-$(go env GOARCH)"
+          mkdir -p "$out_dir"
+          suffix=$(go env GOEXE)
+          gui_flags="-s -w"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            gui_flags="$gui_flags -H=windowsgui"
+          fi
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$out_dir/scriptpanel$suffix" ./cmd/scriptpanel
+          go build -trimpath -ldflags="$gui_flags" -o "$out_dir/scriptpanel-gui$suffix" ./cmd/scriptpanel-gui
+          cp scriptpanel.json "$out_dir/"
+          tar -czf ScriptPanel.tar.gz -C "$out_dir" "scriptpanel$suffix" "scriptpanel-gui$suffix" scriptpanel.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScriptPanel-${{ runner.os }}-${{ runner.arch }}
+          path: ScriptPanel.tar.gz

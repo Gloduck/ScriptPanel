@@ -1,0 +1,156 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+	"scriptpanel/internal/engine"
+	"scriptpanel/internal/logging"
+	"scriptpanel/internal/settings"
+)
+
+func TestSettingsDialogSaveAndCancel(t *testing.T) {
+	base := t.TempDir()
+	for _, key := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(key, base)
+	}
+	logBefore := desktopLog
+	desktopLog = logging.New(io.Discard, "", 0)
+	t.Cleanup(func() { desktopLog = logBefore })
+
+	a := test.NewApp()
+	defer a.Quit()
+	w := a.NewWindow("Settings")
+	defer w.Close()
+	d := &desktop{window: w, lang: "en", cfg: settings.Config{Preferences: settings.Preferences{GitHubToken: "initial-test-token"}}}
+	w.SetContent(d.content())
+	w.Resize(fyne.NewSize(720, 440))
+	w.Show()
+	button := func(root fyne.CanvasObject, name string) *widget.Button {
+		t.Helper()
+		return requirePickerControl(t, root, func(b *widget.Button) bool { return b.Text == name })
+	}
+	open := button(w.Content(), "Settings")
+	test.Tap(open)
+	panel := w.Canvas().Overlays().Top()
+	local := requirePickerControl(t, panel, func(e *widget.Entry) bool { return !e.Password && !e.MultiLine })
+	test.Tap(button(panel, "Browse…"))
+	picker := w.Canvas().Overlays().Top()
+	location := pickerPathEntry(t, picker)
+	location.SetText(base)
+	location.OnSubmitted(base)
+	test.Tap(button(picker, "Select this folder"))
+	if w.Canvas().Overlays().Top() != panel || local.Text != base {
+		t.Fatal("选择目录后未返回设置并带入路径")
+	}
+	test.Tap(button(panel, "Cancel"))
+	preferenceFile, err := settings.PreferencesPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(preferenceFile); !os.IsNotExist(err) || d.cfg.RuleDirectory != "" {
+		t.Fatal("取消修改了设置")
+	}
+
+	test.Tap(open)
+	panel = w.Canvas().Overlays().Top()
+	level := requirePickerControl(t, panel, func(*widget.Select) bool { return true })
+	if !slices.Equal(level.Options, []string{"debug", "info", "warn", "error", "off"}) || level.Selected != "info" {
+		t.Fatalf("日志等级 %v，缺省值 %q", level.Options, level.Selected)
+	}
+	level.SetSelected("warn")
+	token := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.Password })
+	if token.Text != "initial-test-token" {
+		t.Fatal("已存令牌未在密码框中回显")
+	}
+	token.SetText("new-test-token")
+	repo := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
+	if repo.MultiLine {
+		t.Fatal("默认仓库应使用单行输入框")
+	}
+	repo.SetText("not a repository")
+	save := button(panel, "Save")
+	test.Tap(save)
+	requirePickerControl(t, panel, func(l *widget.Label) bool { return strings.Contains(l.Text, "valid GitHub repository") })
+	if w.Canvas().Overlays().Top() != panel || d.cfg.GitHubToken != "initial-test-token" {
+		t.Fatal("无效仓库不应提交设置或关闭窗口")
+	}
+
+	repo.SetText("org/saved")
+	requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Path to a folder or a rule file" }).SetText(base)
+	settingsDir := filepath.Dir(preferenceFile)
+	if err := os.MkdirAll(filepath.Dir(settingsDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsDir, []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	test.Tap(save)
+	if w.Canvas().Overlays().Top() != panel || token.Text != "new-test-token" || d.cfg.GitHubToken != "initial-test-token" {
+		t.Fatal("保存失败时应保留未提交的内容")
+	}
+	if err := os.Remove(settingsDir); err != nil {
+		t.Fatal(err)
+	}
+	test.Tap(save)
+	cfg, err := settings.Load()
+	if err != nil || w.Canvas().Overlays().Top() != nil || cfg.LogLevel != "warn" || cfg.GitHubToken != "new-test-token" || d.cfg.GitHubToken != cfg.GitHubToken || desktopLog.Enabled(logging.Info) || !desktopLog.Enabled(logging.Warn) {
+		t.Fatalf("设置没有保存或生效，错误 %v", err)
+	}
+	if len(d.sourceButtons.Objects) != 2 || len(d.rules) != 0 || d.cancelSource != nil {
+		t.Fatal("保存两个来源应仅显示按钮，等用户点击后再加载")
+	}
+	// 已有默认目录时，仅修改日志等级也应保留当前手动打开的规则。
+	d.applyRules([]engine.Rule{{ID: "manual"}})
+	p := d.cfg.Preferences
+	p.LogLevel = "off"
+	if err := d.applyPreferences(p); err != nil || len(d.rules) != 1 || d.rules[0].ID != "manual" || d.cancelSource != nil {
+		t.Fatal("修改日志等级覆盖了手动打开的规则")
+	}
+}
+
+func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	w := a.NewWindow("GitHub")
+	defer w.Close()
+	local := t.TempDir()
+	d := &desktop{window: w, lang: "en", browseDir: t.TempDir(), cfg: settings.Config{Preferences: settings.Preferences{
+		GitHubToken: "saved-test-token", RuleDirectory: local, Repository: "org/two",
+	}}}
+	w.SetContent(d.content())
+	w.Resize(fyne.NewSize(680, 440))
+	w.Show()
+	if d.sourceCtx != nil || len(d.rules) != 0 || len(d.sourceButtons.Objects) != 2 {
+		t.Fatal("首页应显示两个待选来源")
+	}
+	test.Tap(requirePickerControl(t, w.Content(), func(b *widget.Button) bool { return b.Text == "Open folder" }))
+	picker := w.Canvas().Overlays().Top()
+	if pickerPathEntry(t, picker).Text != local {
+		t.Fatal("打开目录应定位到设置中的本地路径")
+	}
+	test.Tap(requirePickerControl(t, picker, func(b *widget.Button) bool { return b.Text == "Cancel" }))
+	test.Tap(requirePickerControl(t, w.Content(), func(b *widget.Button) bool { return b.Text == "GitHub…" }))
+	panel := w.Canvas().Overlays().Top()
+	repository := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
+	token := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.Password })
+	if token.Text != d.cfg.GitHubToken {
+		t.Fatal("手动打开仓库时未使用配置的令牌")
+	}
+	if repository.Text != "org/two" {
+		t.Fatalf("未填入默认仓库 %q", repository.Text)
+	}
+	repository.SetText("manual-repo")
+	token.SetText("temporary-test-token")
+	test.Tap(requirePickerControl(t, panel, func(b *widget.Button) bool { return b.Text == "Cancel" }))
+	if d.cfg.GitHubToken != "saved-test-token" || token.Text != "" || d.cancelSource != nil {
+		t.Fatal("取消手动打开时仍启动了加载或修改了已存令牌")
+	}
+}

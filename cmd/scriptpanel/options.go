@@ -1,0 +1,169 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"scriptpanel/internal/engine"
+	"scriptpanel/internal/logging"
+	"scriptpanel/internal/settings"
+)
+
+type cliOptions struct {
+	settings.Config
+	action, toolID, functionID, answerFile string
+	dryRun                                 bool
+	rules                                  *string
+}
+
+func help(action string) {
+	if action != "run" {
+		fmt.Println("Usage: scriptpanel [--config FILE] list [--rules SOURCE] [--lang LANG]")
+	}
+	if action != "list" {
+		fmt.Println("Usage: scriptpanel [--config FILE] run --tool ID --function ID [options]")
+	}
+	levels := logging.Names()
+	fmt.Printf(`
+  --config FILE   Read a JSON config. May appear before or after the command.
+  --rules SOURCE  Use a YAML file, a directory, a GitHub repository name,
+                  owner/repository, or a GitHub URL.
+  --lang LANG     Override the configured language, e.g. zh or en.
+  --log-level LVL Set the log threshold (%s). Default: %s.
+  -h, --help      Show this help.
+`, strings.Join(levels, ", "), levels[logging.Info])
+	if action != "list" {
+		fmt.Println(`
+Run options:
+  --tool ID       Select the tool.
+  --function ID   Select the function within the tool.
+  --answers FILE  Read JSON form answers grouped by step ID.
+  --dry-run       List steps in the function and its template calls, including
+                  conditions and rollback, without running the workflow.`)
+	}
+	fmt.Println(`
+Paths on the command line are relative to the current working directory.
+Use ruleDirectory for local rules and repository for GitHub in a config.
+Relative ruleDirectory paths are resolved from that config's directory.
+By default, scriptpanel.json is optional and lives beside the executable.
+Personal settings override it. An explicit --config uses only the selected file.
+For private GitHub repositories, use a saved token, GH_TOKEN or GITHUB_TOKEN.
+Exit status: 0 on success or help, 1 on error or cancellation.`)
+	if path, err := settings.DefaultPath(); err == nil {
+		fmt.Printf("Default config path: %s\n", path)
+	}
+	if path, err := settings.PreferencesPath(); err == nil {
+		fmt.Printf("Personal settings path: %s\n", path)
+	}
+}
+
+func optionSet(command string, configPath *string, logLevel **string) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Func("log-level", "Log threshold", func(value string) error {
+		*logLevel = &value
+		return nil
+	})
+	fs.Func("config", "JSON configuration file", func(path string) error {
+		if path == "" {
+			return errors.New("expected a file path")
+		}
+		*configPath = path
+		return nil
+	})
+	return fs
+}
+
+func parseOptions(args []string) (cliOptions, error) {
+	var opts cliOptions
+	var configPath string
+	var logLevel *string
+	root := optionSet("scriptpanel", &configPath, &logLevel)
+	if err := root.Parse(args); err != nil {
+		return opts, err
+	}
+	opts.action = root.Arg(0)
+	if opts.action == "" {
+		return opts, flag.ErrHelp
+	}
+	if opts.action != "run" && opts.action != "list" {
+		return opts, fmt.Errorf("unknown command %q (see scriptpanel --help)", opts.action)
+	}
+	fs := optionSet(opts.action, &configPath, &logLevel)
+	rules := fs.String("rules", "", "Rule source")
+	lang := fs.String("lang", "", "Preferred language")
+	if opts.action == "run" {
+		fs.StringVar(&opts.toolID, "tool", "", "Tool ID")
+		fs.StringVar(&opts.functionID, "function", "", "Function ID")
+		fs.StringVar(&opts.answerFile, "answers", "", "JSON form answers")
+		fs.BoolVar(&opts.dryRun, "dry-run", false, "Preview the workflow")
+	}
+	if err := fs.Parse(root.Args()[1:]); err != nil {
+		return opts, err
+	}
+	if fs.NArg() != 0 {
+		return opts, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if opts.action == "run" && (opts.toolID == "" || opts.functionID == "") {
+		return opts, errors.New("run requires --tool ID and --function ID")
+	}
+	cfg, err := settings.LoadFrom(configPath)
+	if err != nil {
+		return opts, err
+	}
+	opts.Config = cfg
+	if logLevel != nil {
+		opts.LogLevel, err = logging.NormalizeLevel(*logLevel)
+		if err != nil {
+			return opts, err
+		}
+	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "rules":
+			opts.rules = rules
+		case "lang":
+			opts.Lang = *lang
+		}
+	})
+	return opts, nil
+}
+
+func printPreview(f engine.Function, templates map[string]*engine.Template, lang string) {
+	ui := terminal{lang: lang}
+	fmt.Printf("[%s] %s\n", ui.label("预览", "Preview"), engine.Localized(f.Title, lang))
+	// 模板引用及循环已在加载规则时校验。每个调用点都有独立的步骤路径。
+	var printSteps func(steps []engine.Step, prefix, indent string)
+	printSteps = func(steps []engine.Step, prefix, indent string) {
+		for _, s := range steps {
+			action := s.Action
+			if action == "use" {
+				action = s.Tool
+			} else if action == "call" {
+				action = "call " + s.Call
+			}
+			id := prefix + s.ID
+			fmt.Printf("%s%s  %s", indent, id, action)
+			if title := engine.Localized(s.Title, lang); title != s.ID && title != "" {
+				fmt.Printf("  %s", title)
+			}
+			if condition := s.When; condition != true {
+				if expr, ok := condition.(map[string]any); ok {
+					condition = expr["expr"]
+				}
+				fmt.Printf("  [%s %v]", ui.label("条件", "when"), condition)
+			}
+			if s.RollbackFor != "" {
+				fmt.Printf("  [%s %s / %s]", ui.label("回滚", "rollback"), prefix+s.RollbackFor, strings.Join(s.RollbackStatuses, ", "))
+			}
+			fmt.Println()
+			if s.Action == "call" {
+				printSteps(templates[s.Call].Steps, id+".", indent+"  ")
+			}
+		}
+	}
+	printSteps(f.Steps, "", "  ")
+}
