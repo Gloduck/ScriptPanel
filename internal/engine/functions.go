@@ -29,6 +29,7 @@ func (b builtin) Evaluate(args []Thunk) (any, error) {
 	return b.call(args)
 }
 func registerBuiltins(e *Expressions) {
+	e.functions["filter"] = e.filter
 	register := func(name string, min, max int, fn func([]any) (any, error)) {
 		e.Register(builtin{name, min, max, func(args []Thunk) (any, error) {
 			values := make([]any, len(args))
@@ -76,10 +77,38 @@ func registerBuiltins(e *Expressions) {
 		}
 		return a[1]()
 	}})
-	stringsFn("concat", 2, 2, func(a []string) (any, error) { return a[0] + a[1], nil })
+	stringsFn("concat", 2, -1, func(a []string) (any, error) { return strings.Join(a, ""), nil })
+	register("join", 2, 2, func(a []any) (any, error) {
+		items, err := stringList(a[0])
+		if err != nil {
+			return nil, fmt.Errorf("join: %w", err)
+		}
+		separator, ok := a[1].(string)
+		if !ok {
+			return nil, fmt.Errorf("join 的分隔符需要字符串")
+		}
+		return strings.Join(items, separator), nil
+	})
+	stringsFn("split", 2, 2, func(a []string) (any, error) {
+		// 使用规则的数组表示，拆分结果可以直接作为工具的数组参数。
+		parts, _ := asList(strings.Split(a[0], a[1]))
+		return parts, nil
+	})
 	stringsFn("equalsIgnoreCase", 2, 2, func(a []string) (any, error) { return strings.EqualFold(a[0], a[1]), nil })
 	stringsFn("contains", 2, 2, func(a []string) (any, error) { return strings.Contains(a[0], a[1]), nil })
 	register("regexExtract", 2, 3, regexExtract)
+	register("parseXml", 1, 1, func(a []any) (any, error) { return parseXML(a[0]) })
+	register("typeOf", 1, 1, func(a []any) (any, error) { return valueType(a[0]) })
+	register("toArray", 1, 1, func(a []any) (any, error) {
+		if a[0] == nil {
+			return []any{}, nil
+		}
+		if list, ok := asList(a[0]); ok {
+			return list, nil
+		}
+		return []any{a[0]}, nil
+	})
+	register("sort", 1, 3, sortList)
 	stringsFn("stringLength", 1, 1, func(a []string) (any, error) { return utf8.RuneCountInString(a[0]), nil })
 	register("listLength", 1, 1, func(a []any) (any, error) {
 		l, ok := asList(a[0])
@@ -123,6 +152,7 @@ func registerBuiltins(e *Expressions) {
 		return DecodeText(data, s)
 	})
 	stringsFn("pathJoin", 2, -1, func(a []string) (any, error) { return joinPath(a[0], a[1:]) })
+	register("pathEquals", 3, 3, pathEquals)
 	stringsFn("pathListContains", 3, 3, func(a []string) (any, error) {
 		return pathListContains(a[0], a[1], a[2])
 	})
@@ -200,6 +230,34 @@ func platformWindows(s string) (bool, error) {
 	default:
 		return false, fmt.Errorf("未知平台 %s", s)
 	}
+}
+
+func pathEquals(args []any) (any, error) {
+	platform, ok := args[0].(string)
+	if !ok {
+		return nil, fmt.Errorf("pathEquals 的平台需要字符串")
+	}
+	windows, err := platformWindows(platform)
+	if err != nil {
+		return nil, err
+	}
+	var paths [2]string
+	for i, value := range args[1:] {
+		if value == nil {
+			continue
+		}
+		s, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("pathEquals 的路径需要字符串或 null")
+		}
+		if s != "" {
+			paths[i], _ = joinPath(platform, []string{s})
+		}
+	}
+	if paths[0] == "" || paths[1] == "" {
+		return false, nil
+	}
+	return paths[0] == paths[1] || windows && strings.EqualFold(paths[0], paths[1]), nil
 }
 
 // 只匹配列表中明写的项。含变量标记的路径保留拼法，避免整理 .. 时跨过引用。

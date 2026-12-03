@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+func processCommand(executable string, args, env []string) (*exec.Cmd, error) {
+	cmd := exec.Command(executable, args...)
+	cmd.Env = env
+	return cmd, nil
+}
+
 func managedRun(ctx context.Context, cmd *exec.Cmd) error {
 	if err := ctx.Err(); err != nil {
 		return err

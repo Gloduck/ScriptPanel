@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"maps"
 	"math"
 	"math/big"
 	"reflect"
@@ -23,18 +24,28 @@ type FunctionExpression interface {
 	Expression
 	Name() string
 }
-type Expressions struct{ functions map[string]FunctionExpression }
+type expressionCall func([]ast.Expr, expressionScope) (any, error)
+type Expressions struct{ functions map[string]expressionCall }
 
 func NewExpressions() *Expressions {
-	e := &Expressions{map[string]FunctionExpression{}}
+	e := &Expressions{map[string]expressionCall{}}
 	registerBuiltins(e)
 	return e
 }
-func (e *Expressions) Register(f FunctionExpression) { e.functions[f.Name()] = f }
+func (e *Expressions) Register(f FunctionExpression) {
+	e.functions[f.Name()] = func(nodes []ast.Expr, scope expressionScope) (any, error) {
+		args := make([]Thunk, len(nodes))
+		for i, node := range nodes {
+			args[i] = func() (any, error) { return e.eval(node, scope) }
+		}
+		return f.Evaluate(args)
+	}
+}
 
 type expressionScope struct {
 	steps  map[string]any
 	inputs map[string]any
+	locals map[string]any
 }
 
 func (e *Expressions) Resolve(raw any, steps map[string]any) (any, error) {
@@ -149,7 +160,8 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 	case *ast.ParenExpr:
 		return e.eval(n.X, scope)
 	case *ast.Ident:
-		switch realName(n.Name) {
+		name := realName(n.Name)
+		switch name {
 		case "steps":
 			return scope.steps, nil
 		case "inputs":
@@ -163,7 +175,10 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 		case "null":
 			return nil, nil
 		}
-		return nil, fmt.Errorf("未知名称 %s", n.Name)
+		if value, ok := scope.locals[name]; ok {
+			return value, nil
+		}
+		return nil, fmt.Errorf("未知名称 %s", name)
 	case *ast.BasicLit:
 		switch n.Kind {
 		case token.STRING:
@@ -246,14 +261,83 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("未知函数 %s", name.Name)
 		}
-		args := make([]Thunk, len(n.Args))
-		for i, arg := range n.Args {
-			args[i] = func() (any, error) { return e.eval(arg, scope) }
-		}
-		return f.Evaluate(args)
+		return f(n.Args, scope)
 	}
 	return nil, fmt.Errorf("不支持的表达式 %T", node)
 }
+
+// 第二个参数是声明，第三个参数在逐项绑定后的作用域中求值。
+func (e *Expressions) filter(args []ast.Expr, scope expressionScope) (any, error) {
+	if len(args) != 3 {
+		return nil, fmt.Errorf("filter 需要列表、变量名和条件表达式")
+	}
+	binding, ok := args[1].(*ast.Ident)
+	if !ok {
+		return nil, fmt.Errorf("filter 的第二个参数必须是变量名")
+	}
+	name := realName(binding.Name)
+	switch name {
+	case "steps", "inputs", "true", "false", "null":
+		return nil, fmt.Errorf("filter 不能绑定保留名称 %s", name)
+	}
+	source, err := e.eval(args[0], scope)
+	if err != nil {
+		return nil, err
+	}
+	list, ok := asList(source)
+	if !ok {
+		return nil, fmt.Errorf("filter 需要列表")
+	}
+	outer := scope.locals
+	scope.locals = make(map[string]any, len(outer)+1)
+	maps.Copy(scope.locals, outer)
+	result := make([]any, 0, len(list))
+	for i, item := range list {
+		scope.locals[name] = item
+		predicate, err := e.eval(args[2], scope)
+		if err != nil {
+			return nil, fmt.Errorf("filter 第 %d 项: %w", i+1, err)
+		}
+		keep, ok := predicate.(bool)
+		if !ok {
+			return nil, fmt.Errorf("filter 第 %d 项的条件需要布尔值", i+1)
+		}
+		if keep {
+			result = append(result, item)
+		}
+	}
+	return result, nil
+}
+
+func valueType(value any) (string, error) {
+	switch value.(type) {
+	case nil:
+		return "null", nil
+	case []byte:
+		return "bytes", nil
+	case string:
+		return "string", nil
+	case bool:
+		return "boolean", nil
+	case json.Number:
+		return "number", nil
+	}
+	t := reflect.TypeOf(value)
+	switch t.Kind() {
+	case reflect.Map:
+		if t.Key().Kind() == reflect.String {
+			return "object", nil
+		}
+	case reflect.Array, reflect.Slice:
+		return "array", nil
+	default:
+		if _, ok := number(value); ok {
+			return "number", nil
+		}
+	}
+	return "", fmt.Errorf("typeOf 不支持类型 %T", value)
+}
+
 func objectField(source any, key string) (any, bool) {
 	if m, ok := source.(map[string]any); ok {
 		v, exists := m[key]

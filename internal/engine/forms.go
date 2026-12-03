@@ -256,6 +256,22 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 		return options, nil
 	}
 	m, _ := source.(map[string]any)
+	rows, ok := asList(m["from"])
+	if !ok {
+		return nil, fmt.Errorf("options.from 需要数组")
+	}
+	_, hasLabel := m["labelKey"]
+	_, hasValue := m["valueKey"]
+	if !hasLabel && !hasValue {
+		for _, row := range rows {
+			text, ok := row.(string)
+			if !ok {
+				return nil, fmt.Errorf("省略 labelKey 和 valueKey 时 options.from 必须是字符串数组")
+			}
+			options = append(options, Choice{text, text})
+		}
+		return options, nil
+	}
 	labelKey, err := requiredString(m, "labelKey")
 	if err != nil {
 		return nil, err
@@ -263,10 +279,6 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 	valueKey, err := requiredString(m, "valueKey")
 	if err != nil {
 		return nil, err
-	}
-	rows, ok := asList(m["from"])
-	if !ok {
-		return nil, fmt.Errorf("options.from 需要数组")
 	}
 	for _, row := range rows {
 		label, _ := objectField(row, labelKey)

@@ -4,16 +4,100 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
+// cmd 只对命令文本做一次百分号展开。一个仅对子进程可见的变量提供字面百分号。
+func percentVariable(env []string) string {
+	name := "__SCRIPTPANEL_PERCENT"
+	for {
+		found := false
+		for _, entry := range env {
+			key, _, _ := strings.Cut(entry, "=")
+			if strings.EqualFold(key, name) {
+				name += "_"
+				found = true
+				break
+			}
+		}
+		if !found {
+			return name
+		}
+	}
+}
+
+func batchWord(value, percent string, executable bool) (string, error) {
+	if strings.ContainsRune(value, '"') || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("批处理路径和参数不能包含双引号或控制字符")
+	}
+	quoted := executable || value == "" || strings.IndexFunc(value, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(`-._+/:\`, r))
+	}) >= 0
+	if quoted && strings.HasSuffix(value, `\`) {
+		// 批处理的 %~1 和转发 %* 的原生程序对引号前的反斜杠解释不同。
+		return "", fmt.Errorf("批处理参数需要加引号时不能以反斜杠结尾")
+	}
+	if quoted {
+		return `"` + strings.ReplaceAll(value, "%", "%"+percent+"%") + `"`, nil
+	}
+	return value, nil
+}
+
+func processCommand(executable string, args, env []string) (*exec.Cmd, error) {
+	ext := filepath.Ext(executable)
+	if !strings.EqualFold(ext, ".cmd") && !strings.EqualFold(ext, ".bat") {
+		cmd := exec.Command(executable, args...)
+		cmd.Env = env
+		return cmd, nil
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, err
+	}
+	percent := percentVariable(env)
+	script, err := batchWord(executable, percent, true)
+	if err != nil {
+		return nil, err
+	}
+	var line strings.Builder
+	line.WriteString(`cmd.exe /d /e:on /v:off /s /c "`)
+	line.WriteString(script)
+	for _, arg := range args {
+		word, err := batchWord(arg, percent, false)
+		if err != nil {
+			return nil, err
+		}
+		line.WriteByte(' ')
+		line.WriteString(word)
+	}
+	line.WriteByte('"')
+	commandLine := line.String()
+	if len(utf16.Encode([]rune(commandLine))) > 8191 {
+		return nil, fmt.Errorf("批处理命令行超出 8191 个 UTF-16 单元")
+	}
+	cmd := exec.Command(filepath.Join(system, "cmd.exe"))
+	cmd.Env = env
+	if strings.Contains(commandLine, "%") {
+		cmd.Env = append(env, percent+"=%")
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: commandLine}
+	return cmd, nil
+}
+
 // 暂停创建进程，在它派生子进程前加入 Job，再恢复初始线程。
 func startInJob(cmd *exec.Cmd, job windows.Handle) error {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	if err := cmd.Start(); err != nil {
 		return err
 	}

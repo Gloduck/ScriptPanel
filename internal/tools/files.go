@@ -92,6 +92,8 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 		return nil, err
 	}
 	switch name {
+	case "getPathInfo":
+		return getPathInfo(path)
 	case "grantPathAccess":
 		return grantPathAccess(ctx, path, p)
 	case "checkPathAccess":
@@ -203,6 +205,26 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 	default:
 		return nil, fmt.Errorf("未知文件工具 %s", name)
 	}
+}
+
+func getPathInfo(path string) (Params, error) {
+	result := Params{"exists": false, "type": nil, "absolutePath": path, "realPath": nil}
+	entry, err := os.Lstat(path)
+	if pathNotFound(err) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	kind, real, err := resolvePathInfo(path, entry)
+	if err != nil {
+		return nil, err
+	}
+	result["exists"], result["type"] = true, kind
+	if real != "" {
+		result["realPath"] = real
+	}
+	return result, nil
 }
 
 func checkPathAccess(ctx context.Context, path string, recursive bool) (Params, error) {

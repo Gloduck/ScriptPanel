@@ -1,10 +1,8 @@
 package tools
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -255,70 +253,6 @@ func serverFilename(resp *http.Response) string {
 	return ""
 }
 
-func shaText(s string) (string, error) {
-	if len(s) != sha256.Size*2 {
-		return "", errors.New("无效的 SHA-256 摘要")
-	}
-	_, err := hex.DecodeString(s)
-	return strings.ToLower(s), err
-}
-
-func matchChecksum(input io.Reader, remote string) (string, error) {
-	// 接受纯摘要或带文件名的 GNU/BSD 清单，匹配远端原名而非用户指定的本地名称。
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
-	count := 0
-	var bare, matched string
-	for scanner.Scan() {
-		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\uFEFF"))
-		if line == "" {
-			continue
-		}
-		count++
-		if d, err := shaText(line); err == nil {
-			bare = d
-			continue
-		}
-		var file, sum string
-		if rest, ok := strings.CutPrefix(line, "SHA256 ("); ok {
-			at := strings.LastIndex(rest, ") = ")
-			if at < 0 {
-				continue
-			}
-			file, sum = rest[:at], rest[at+4:]
-		} else {
-			at := strings.IndexAny(line, " \t")
-			if at < 0 {
-				continue
-			}
-			sum = line[:at]
-			file = strings.TrimPrefix(strings.TrimLeft(line[at:], " \t"), "*")
-		}
-		file = file[strings.LastIndexAny(file, "/\\")+1:]
-		if file != remote || remote == "" {
-			continue
-		}
-		d, err := shaText(sum)
-		if err != nil {
-			return "", err
-		}
-		if matched != "" && d != matched {
-			return "", fmt.Errorf("清单中 %q 的摘要冲突", remote)
-		}
-		matched = d
-	}
-	if err := scanner.Err(); err != nil {
-		return "", err
-	}
-	if count == 1 && bare != "" {
-		return bare, nil
-	}
-	if matched == "" {
-		return "", fmt.Errorf("校验清单中未找到 %q", remote)
-	}
-	return matched, nil
-}
-
 func getDownload(ctx context.Context, client *http.Client, location *url.URL) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if err != nil {
@@ -382,30 +316,9 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 	if err != nil {
 		return nil, err
 	}
-	if p["sha256"] != nil && p["sha256Url"] != nil {
-		return nil, errors.New("sha256 与 sha256Url 不能同时使用")
-	}
-	var expected string
-	var manifest *url.URL
-	if p["sha256"] != nil {
-		s, e := paramText(p, "sha256")
-		if e != nil {
-			return nil, e
-		}
-		expected, err = shaText(s)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if p["sha256Url"] != nil {
-		s, e := paramText(p, "sha256Url")
-		if e != nil {
-			return nil, e
-		}
-		manifest, err = webURL(s, true)
-		if err != nil {
-			return nil, err
-		}
+	check, err := downloadChecksum(p)
+	if err != nil {
+		return nil, err
 	}
 	var name string
 	if p["name"] != nil {
@@ -480,10 +393,9 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 			return nil, requestError("检查下载目标失败", mainURL, e)
 		}
 	}
-	h := sha256.New()
 	var output io.Writer = partial
-	if expected != "" || manifest != nil {
-		output = io.MultiWriter(partial, h)
+	if check != nil {
+		output = io.MultiWriter(partial, check.digest)
 	}
 	if err = copyDownload(output, checkedReader{ctx, resp.Body}, resp.ContentLength, r.OnDownloadProgress); err != nil {
 		return nil, requestError("传输下载文件失败", mainURL, err)
@@ -491,19 +403,19 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 	if err = resp.Body.Close(); err != nil {
 		return nil, requestError("关闭下载响应失败", mainURL, err)
 	}
-	if manifest != nil {
-		res, e := getDownload(ctx, client, manifest)
+	if check != nil && check.manifest != nil {
+		res, e := getDownload(ctx, client, check.manifest)
 		if e != nil {
 			return nil, e
 		}
 		defer res.Body.Close()
-		expected, err = matchChecksum(res.Body, original)
+		check.expected, err = check.matchManifest(res.Body, original)
 		if err != nil {
-			return nil, requestError("读取或匹配下载校验清单失败", manifest, err)
+			return nil, requestError("读取或匹配下载校验清单失败", check.manifest, err)
 		}
 	}
-	if expected != "" && expected != hex.EncodeToString(h.Sum(nil)) {
-		return nil, errors.New("SHA-256 校验失败")
+	if check != nil && check.expected != hex.EncodeToString(check.digest.Sum(nil)) {
+		return nil, fmt.Errorf("%s 校验失败", check.label)
 	}
 	if err = partial.Sync(); err != nil {
 		return nil, err

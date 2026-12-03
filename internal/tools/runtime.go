@@ -41,7 +41,7 @@ func New() *Runtime {
 		{[]string{"checkEnvAccess", "getEnv", "setEnv", "deleteEnv"}, r.envTool},
 		{[]string{"runCommand", "commandExists"}, r.commandTool},
 		{[]string{"createArchive", "listArchive", "removeArchiveEntries", "writeArchiveEntries", "extractArchive"}, archiveTool},
-		{[]string{"checkPathAccess", "grantPathAccess", "createFile", "readFile", "updateFile", "deleteFile", "createDirectory", "createTempDirectory", "moveDirectory", "listDirectory", "deleteDirectory"}, r.fileTool},
+		{[]string{"getPathInfo", "checkPathAccess", "grantPathAccess", "createFile", "readFile", "updateFile", "deleteFile", "createDirectory", "createTempDirectory", "moveDirectory", "listDirectory", "deleteDirectory"}, r.fileTool},
 	}
 	for _, group := range groups {
 		for _, name := range group.names {

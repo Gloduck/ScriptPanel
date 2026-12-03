@@ -19,13 +19,15 @@ func (r *Runtime) lookup(name, cwd string) (string, bool) {
 	}
 	names := []string{name}
 	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+		names = nil
 		ext := r.environment["PATHEXT"]
 		if ext == "" {
-			ext = ".EXE;.CMD;.COM;.BAT"
+			ext = ".COM;.EXE;.BAT;.CMD"
 		}
 		for _, e := range strings.Split(ext, ";") {
-			if e != "" {
-				names = append(names, name+e)
+			e = strings.TrimPrefix(strings.TrimSpace(e), ".")
+			if strings.Trim(e, ". ") != "" && !strings.ContainsAny(e, `\/:*?"<>|`) {
+				names = append(names, name+"."+e)
 			}
 		}
 	}
@@ -110,9 +112,11 @@ func (r *Runtime) commandTool(ctx context.Context, name string, p Params) (any, 
 		return nil, err
 	}
 	defer func() { diagnostic.Close(); os.Remove(diagnostic.Name()) }()
-	cmd := exec.Command(executable, args...)
+	cmd, err := processCommand(executable, args, env)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Dir = cwd
-	cmd.Env = env
 	cmd.Stdout = out
 	cmd.Stderr = diagnostic
 	err = managedRun(ctx, cmd)

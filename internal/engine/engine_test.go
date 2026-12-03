@@ -75,14 +75,21 @@ func TestExpressions(t *testing.T) {
 		`false && parseJson("invalid")`:                                      false,
 		`steps.missing == null || !true`:                                     true,
 		`parseJson('{"result":[{"id":"样本"}]}').result[0].id`:                 "样本",
-		`8388608 / 1024`:     float64(8192),
-		`stringLength("😀文")`: 2,
-		`pathJoin("windows","C:\\jdk","..","build","bin/java")`: `C:\build\bin\java`,
-		`pathJoin("windows","\\\\server\\share","..","bin")`:    `\\server\share\bin`,
-		`fileName("linux","/data/jdk.TAR.GZ",".gz",".tar.gz")`:  "jdk",
-		`decodeText(encodeText("汉字", "GBK"), "GBK")`:            "汉字",
-		`executableName("windows","tool.cmd")`:                  "tool.cmd",
-		`executableName("windows","java")`:                      "java.exe",
+		`8388608 / 1024`:                float64(8192),
+		`stringLength("😀文")`:            2,
+		`concat("one", "", "/", "two")`: "one/two",
+		`pathEquals("windows", "C:/First/../SDK/bin//", "c:/sdk/bin")`:     true,
+		`pathEquals("windows", "//server/share/../A", "//SERVER/share/a")`: true,
+		`pathEquals("linux", "/x/../SDK", "/sdk")`:                         false,
+		`pathEquals("macos", "/x/./bin/", "/x/bin")`:                       true,
+		`pathEquals("linux", null, "")`:                                    false,
+		`pathEquals("linux", "", ".")`:                                     false,
+		`pathJoin("windows","C:\\jdk","..","build","bin/java")`:            `C:\build\bin\java`,
+		`pathJoin("windows","\\\\server\\share","..","bin")`:               `\\server\share\bin`,
+		`fileName("linux","/data/jdk.TAR.GZ",".gz",".tar.gz")`:             "jdk",
+		`decodeText(encodeText("汉字", "GBK"), "GBK")`:                       "汉字",
+		`executableName("windows","tool.cmd")`:                             "tool.cmd",
+		`executableName("windows","java")`:                                 "java.exe",
 	}
 	for expr, want := range cases {
 		got, err := e.Eval(expr, steps)
@@ -90,7 +97,7 @@ func TestExpressions(t *testing.T) {
 			t.Errorf("%s: got %v (%v), want %v", expr, got, err, want)
 		}
 	}
-	for _, expr := range []string{`parseJson("{")`, `encodeText("汉","ascii")`, `steps.packages.Run()`, `eval("anything")`} {
+	for _, expr := range []string{`parseJson("{")`, `encodeText("汉","ascii")`, `steps.packages.Run()`, `eval("anything")`, `concat("one")`, `concat("one", 2)`, `pathEquals("bsd", null, null)`, `pathEquals("linux", 42, "")`} {
 		if _, err := e.Eval(expr, steps); err == nil {
 			t.Errorf("invalid expression succeeded: %s", expr)
 		}
