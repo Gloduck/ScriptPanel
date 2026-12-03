@@ -166,7 +166,7 @@ func (d *desktop) editor(f engine.Field) editor {
 		entry := widget.NewEntry()
 		if f.Kind == "textarea" {
 			entry = widget.NewMultiLineEntry()
-			entry.SetMinRowsVisible(3)
+			entry.SetMinRowsVisible(10)
 		}
 		entry.SetText(display(f.Value))
 		return editor{entry, func() (any, error) {
