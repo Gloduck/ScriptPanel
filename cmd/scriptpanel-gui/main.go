@@ -31,6 +31,12 @@ var githubSVG []byte
 
 var githubIcon = theme.NewThemedResource(fyne.NewStaticResource("github.svg", githubSVG))
 
+type catalogueSelection struct {
+	source   string
+	rules    []engine.Rule
+	selected int
+}
+
 type desktop struct {
 	window                            fyne.Window
 	cfg                               settings.Config
@@ -58,6 +64,7 @@ type desktop struct {
 	cancel                            context.CancelFunc
 	sourceCtx                         context.Context
 	cancelSource                      context.CancelFunc
+	beforeLoad                        *catalogueSelection
 	closing                           bool
 }
 
@@ -317,9 +324,16 @@ func (d *desktop) startLoad(source, token string, prompt, saveToken bool) {
 	}
 	if d.cancelSource != nil {
 		d.cancelSource()
+	} else {
+		// 只在用户主动取消时恢复。连续切换来源共用最后一次成功加载的选择。
+		d.beforeLoad = &catalogueSelection{source: d.activeSource, rules: d.rules, selected: d.selected}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.sourceCtx, d.cancelSource = ctx, cancel
+	d.applyRules(nil)
+	if !d.singleFile {
+		d.showSourceButtons(source)
+	}
 	d.groups.Hide()
 	d.authorize.Hide()
 	d.stopLoading.Show()
@@ -351,6 +365,7 @@ func (d *desktop) finishLoad(ctx context.Context, source string, result engine.S
 	}
 	d.cancelSource()
 	d.sourceCtx, d.cancelSource = nil, nil
+	d.beforeLoad = nil
 	d.stopLoading.Hide()
 	d.groups.Show()
 	level := logging.Warn
@@ -381,7 +396,7 @@ func (d *desktop) finishLoad(ctx context.Context, source string, result engine.S
 	if source != "" && !strings.Contains(source, "://") {
 		d.browseDir = nearestDirectory(source)
 	}
-	if !d.singleFile {
+	if !d.singleFile && d.activeSource != source {
 		d.showSourceButtons(source)
 	}
 	if d.singleFile && len(result.Rules) > 1 {
@@ -414,7 +429,12 @@ func (d *desktop) applyRules(rules []engine.Rule) {
 	}
 	d.selected = -1
 	d.groups.RemoveAll()
-	d.description.SetText("")
+	setLabel(d.description, "")
+	if d.singleFile {
+		d.title.SetText("ScriptPanel")
+		d.window.SetTitle("ScriptPanel")
+		d.setRuleIcon(engine.Rule{})
+	}
 	d.setSourceMessage("main.no_tools")
 }
 
@@ -433,7 +453,7 @@ func (d *desktop) selectTool(i int) {
 		d.window.SetTitle(name)
 		d.setRuleIcon(r)
 	}
-	d.description.SetText(engine.Localized(r.Description, d.lang))
+	setLabel(d.description, engine.Localized(r.Description, d.lang))
 	d.groups.RemoveAll()
 	for _, group := range r.FunctionGroups() {
 		name := group.Name
@@ -465,6 +485,17 @@ func (d *desktop) cancelOperation() {
 		d.sourceCtx, d.cancelSource = nil, nil
 		d.groups.Show()
 		d.stopLoading.Hide()
+		previous := d.beforeLoad
+		d.beforeLoad = nil
+		if previous != nil && !d.closing {
+			if !d.singleFile {
+				d.showSourceButtons(previous.source)
+			}
+			d.applyRules(previous.rules)
+			if previous.selected > 0 {
+				d.toolList.Select(previous.selected)
+			}
+		}
 		d.setSourceMessage("main.load_cancelled")
 		return
 	}

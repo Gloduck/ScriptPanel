@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -155,5 +158,93 @@ func TestRunResultsStayOnPageUntilBack(t *testing.T) {
 				t.Fatal("返回后应落在原来的功能按钮")
 			}
 		})
+	}
+}
+
+func TestSwitchSourceHidesOldActionsWhileLoading(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	a := test.NewApp()
+	defer a.Quit()
+	w := a.NewWindow("ScriptPanel")
+	defer w.Close()
+	local := t.TempDir()
+	source := "https://raw.githubusercontent.com/org/repo/main/remote.yaml"
+	d := &desktop{window: w, lang: "en", selected: -1, cfg: settings.Config{Preferences: settings.Preferences{RuleDirectory: local, GitHubRepository: source}}}
+	w.SetContent(d.content())
+	d.applyRules([]engine.Rule{{ID: "first"}, {ID: "local", Description: "Local description", Functions: []engine.Function{{ID: "old", Title: "Local action"}}}})
+	d.toolList.Select(1)
+	d.showSourceButtons(local)
+	driver := authTestDriver{Driver: a.Driver(), callbacks: make(chan func(), 8)}
+	fyne.SetCurrentApp(authTestApp{App: a, driver: driver})
+	defer fyne.SetCurrentApp(a)
+	previous := http.DefaultTransport
+	defer func() { http.DefaultTransport = previous }()
+	replies := make(chan int, 3)
+	http.DefaultTransport = tokenRetryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != source {
+			return nil, errors.New("unexpected mock request")
+		}
+		var code int
+		select {
+		case code = <-replies:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		body := "id: remote\ndescription: Remote description\nfunctions: [{id: new, title: Remote action, steps: []}]"
+		return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	next := func() func() {
+		t.Helper()
+		select {
+		case callback := <-driver.callbacks:
+			return callback
+		case <-time.After(4 * time.Second):
+			t.Fatal("未收到测试源加载结果")
+			return nil
+		}
+	}
+	selectGitHub := func() {
+		t.Helper()
+		test.Tap(requirePickerControl(t, d.sourceButtons, func(b *widget.Button) bool { return b.Text == d.tr("main.github_source") }))
+	}
+	if d.description.Text != "Local description" {
+		t.Fatal("初始本地描述未呈现")
+	}
+	requirePickerControl(t, d.groups, func(b *widget.Button) bool { return b.Text == "Local action" })
+	selectGitHub()
+	if !d.stopLoading.Visible() || d.sourceStatus.Text != d.tr("main.loading") {
+		t.Error("切换后未显示加载状态")
+	}
+	if len(d.rules) != 0 || d.selected != -1 || d.activeSource != source {
+		t.Errorf("等待时的工具数 %d、选中项 %d、来源 %q", len(d.rules), d.selected, d.activeSource)
+	}
+	if d.description.Visible() && d.description.Text == "Local description" {
+		t.Error("加载 GitHub 时仍显示本地工具描述")
+	}
+	if _, ok := pickerControl(d.groups, func(b *widget.Button) bool { return b.Text == "Local action" }); ok {
+		t.Error("加载 GitHub 时仍显示本地操作")
+	}
+	replies <- 500
+	stale := next()
+	test.Tap(d.stopLoading)
+	if d.activeSource != local || len(d.rules) != 2 || d.selected != 1 || d.description.Text != "Local description" {
+		t.Fatalf("取消后没有恢复原本地工具，来源 %q，描述 %q", d.activeSource, d.description.Text)
+	}
+	requirePickerControl(t, d.groups, func(b *widget.Button) bool { return b.Text == "Local action" })
+	selectGitHub()
+	replies <- 200
+	current := next()
+	current()
+	stale()
+	if d.sourceCtx != nil || d.stopLoading.Visible() || !d.description.Visible() || d.description.Text != "Remote description" || d.sourceStatus.Text == d.tr("main.load_failed") {
+		t.Fatalf("迟到的错误覆盖了已加载的 GitHub 工具，描述 %q，状态 %q", d.description.Text, d.sourceStatus.Text)
+	}
+	requirePickerControl(t, d.groups, func(b *widget.Button) bool { return b.Text == "Remote action" })
+	selectGitHub()
+	replies <- 500
+	next()()
+	if d.stopLoading.Visible() || d.sourceStatus.Text != d.tr("main.load_failed") || len(d.rules) != 0 || d.selected != -1 || d.description.Text != "" || len(d.groups.Objects) != 0 || d.activeSource != source {
+		t.Errorf("加载失败后状态错误 %q，工具数量 %d，描述 %q", d.sourceStatus.Text, len(d.rules), d.description.Text)
 	}
 }

@@ -23,6 +23,35 @@ type editor struct {
 	read    func() (any, error)
 }
 
+// 原生复选框负责焦点和键盘操作，旁边的标签可换行，点击整行也能切换。
+type choiceRow struct {
+	widget.BaseWidget
+	check *widget.Check
+	label *widget.Label
+}
+
+func newChoiceRow(text string, selected bool) *choiceRow {
+	row := &choiceRow{check: widget.NewCheck("", nil), label: widget.NewLabel(text)}
+	row.check.SetChecked(selected)
+	row.label.Wrapping = fyne.TextWrapWord
+	row.ExtendBaseWidget(row)
+	return row
+}
+
+func (row *choiceRow) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(container.NewBorder(nil, nil, container.NewCenter(row.check), nil, row.label))
+}
+
+func (row *choiceRow) Tapped(_ *fyne.PointEvent) {
+	if row.check.Disabled() {
+		return
+	}
+	if canvas := fyne.CurrentApp().Driver().CanvasForObject(row.check); canvas != nil {
+		canvas.Focus(row.check)
+	}
+	row.check.SetChecked(!row.check.Checked)
+}
+
 func display(v any) string {
 	if v == nil {
 		return ""
@@ -41,7 +70,9 @@ func (d *desktop) showForm(ctx context.Context, title string, fields []engine.Fi
 		if f.Required {
 			label += " *"
 		}
-		d.fields.Add(container.NewVBox(widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), e.control))
+		heading := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		heading.Wrapping = fyne.TextWrapWord
+		d.fields.Add(container.NewVBox(heading, e.control))
 	}
 	submitted := false
 	confirm := widget.NewButton(d.tr("form.submit"), func() {
@@ -120,22 +151,18 @@ func (d *desktop) editor(f engine.Field) editor {
 		}}
 	case "multiSelect":
 		labels := optionLabels(f.Options)
-		choices := widget.NewCheckGroup(labels, nil)
 		preset, _ := f.Value.([]any)
-		var initial []string
+		choices := container.NewVBox()
+		rows := make([]*choiceRow, len(f.Options))
 		for i, o := range f.Options {
-			for _, v := range preset {
-				if reflect.DeepEqual(o.Value, v) {
-					initial = append(initial, labels[i])
-					break
-				}
-			}
+			selected := slices.ContainsFunc(preset, func(v any) bool { return reflect.DeepEqual(o.Value, v) })
+			rows[i] = newChoiceRow(labels[i], selected)
+			choices.Add(rows[i])
 		}
-		choices.SetSelected(initial)
 		return editor{choices, func() (any, error) {
 			items := []any{}
-			for i, label := range labels {
-				if slices.Contains(choices.Selected, label) {
+			for i, row := range rows {
+				if row.check.Checked {
 					items = append(items, f.Options[i].Value)
 				}
 			}

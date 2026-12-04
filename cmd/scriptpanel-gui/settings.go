@@ -62,8 +62,10 @@ func (d *desktop) openSettings() {
 	})
 	proxy.SetSelectedIndex(selected)
 	privateProxy.SetChecked(selected > 0 && d.cfg.GitHubProxyPrivate)
-	privateProxyItem := widget.NewFormItem("", privateProxy)
-	privateProxyItem.HintText = d.tr("settings.proxy_token_notice")
+	proxyNotice := widget.NewLabel(d.tr("settings.proxy_token_notice"))
+	proxyNotice.Wrapping = fyne.TextWrapWord
+	proxyNotice.SizeName = theme.SizeNameCaptionText
+	proxyNotice.Importance = widget.MediumImportance
 
 	languages := i18n.Languages()
 	languageNames := []string{d.tr("settings.follow_system")}
@@ -84,7 +86,7 @@ func (d *desktop) openSettings() {
 		widget.NewFormItem(d.tr("settings.github_token"), token),
 		widget.NewFormItem(d.tr("settings.github_repo"), repo),
 		widget.NewFormItem(d.tr("settings.github_proxy"), proxy),
-		privateProxyItem,
+		widget.NewFormItem("", container.NewVBox(privateProxy, proxyNotice)),
 	)
 	problem := widget.NewLabel("")
 	problem.Importance = widget.DangerImportance
