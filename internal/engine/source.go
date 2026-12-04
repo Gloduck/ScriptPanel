@@ -71,31 +71,57 @@ func (access GitHubAccess) LoadSources(ctx context.Context, sources []string) So
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 var ownerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-func githubShorthand(source string) (string, bool) {
-	name, _, _ := strings.Cut(source, "?")
+// 非仓库简写返回空串。仅在简写中解释 @，URL 与其查询参数沿用原有语义。
+func githubShorthand(source string) (string, error) {
+	target, query, _ := strings.Cut(source, "?")
+	name, ref, hasRef := strings.Cut(target, "@")
 	owner, repo, hasOwner := strings.Cut(name, "/")
 	if hasOwner {
 		if !ownerName.MatchString(owner) {
-			return "", false
+			return "", nil
 		}
 	} else {
 		repo = owner
 	}
 	if !repositoryName.MatchString(repo) || repo == "." || repo == ".." || repo == ".git" {
-		return "", false
+		return "", nil
 	}
-	return "https://github.com/" + source, true
+	if !hasRef {
+		return "https://github.com/" + source, nil
+	}
+	params, err := url.ParseQuery(query)
+	if err != nil || params.Has("ref") || !validShorthandRef(ref) {
+		return "", errors.New("仓库简写需要一个有效的分支或标签，请只使用 @名称 或 ?ref=名称 中的一种写法")
+	}
+	params.Set("ref", ref)
+	return "https://github.com/" + name + "?" + params.Encode(), nil
+}
+
+func validShorthandRef(ref string) bool {
+	if ref == "" || strings.HasSuffix(ref, ".") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") ||
+		strings.ContainsAny(ref, "~^:?*[\\") || strings.IndexFunc(ref, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+		return false
+	}
+	for _, part := range strings.Split(ref, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 // GitHubSource 用于明确选择 GitHub 的输入框，同名本地文件不会影响解析。
 func GitHubSource(input string) (string, error) {
 	source := strings.TrimSpace(input)
 	if !strings.Contains(source, "://") {
-		url, ok := githubShorthand(source)
-		if !ok {
-			return "", fmt.Errorf("请输入仓库名、所有者/仓库名或 GitHub HTTPS 链接")
+		remote, err := githubShorthand(source)
+		if err != nil {
+			return "", err
 		}
-		source = url
+		if remote == "" {
+			return "", errors.New("请输入仓库名、所有者/仓库名或 GitHub HTTPS 链接，仓库名后可加 @分支或标签")
+		}
+		source = remote
 	}
 	if _, err := parseRepoURL(source); err != nil {
 		return "", err
@@ -105,28 +131,35 @@ func GitHubSource(input string) (string, error) {
 
 // ResolveSource 为启动参数解析来源，优先使用当前工作目录中已存在的本地路径。
 func ResolveSource(source string) string {
+	resolved, _ := resolveSource(source)
+	return resolved
+}
+
+func resolveSource(source string) (string, error) {
 	if source == "" || strings.Contains(source, "://") {
-		return source
+		return source, nil
 	}
-	remote, ok := githubShorthand(source)
-	if !ok {
-		return source
+	remote, parseErr := githubShorthand(source)
+	if remote == "" && parseErr == nil {
+		return source, nil
 	}
-	// Windows 路径不允许问号，带 ref/path 的仓库简写无需探测本地文件。
-	if runtime.GOOS == "windows" && strings.Contains(source, "?") {
-		return remote
-	}
-	if _, err := os.Lstat(source); !errors.Is(err, os.ErrNotExist) {
-		if abs, err := filepath.Abs(source); err == nil {
-			return abs
+	// 查询串及部分合法 Git 引用包含 Windows 文件名不允许的字符。
+	if runtime.GOOS != "windows" || !strings.ContainsAny(source, `?<>|"`) {
+		if _, err := os.Lstat(source); !errors.Is(err, os.ErrNotExist) {
+			if abs, err := filepath.Abs(source); err == nil {
+				return abs, nil
+			}
+			return source, nil
 		}
-		return source
+	}
+	if parseErr != nil {
+		return source, parseErr
 	}
 	// 缺失的单个 YAML 文件名不当作 GitHub 仓库简写。
-	if !strings.ContainsAny(source, "/?") && yamlName(source) {
-		return source
+	if !strings.ContainsAny(source, "/?@") && yamlName(source) {
+		return source, nil
 	}
-	return remote
+	return remote, nil
 }
 
 func yamlName(name string) bool {
@@ -142,7 +175,10 @@ func IsSingleRuleSource(source string) bool {
 
 // ResolveSingleRuleSource 为显式单文件模式固定目标，避免将以 .yaml 命名的远程目录作为规则加载。
 func ResolveSingleRuleSource(source string) (string, bool) {
-	source = ResolveSource(source)
+	source, err := resolveSource(source)
+	if err != nil {
+		return "", false
+	}
 	if strings.Contains(source, "://") {
 		r, err := parseRepoURL(source)
 		if err != nil || r.kind == "tree" {

@@ -31,7 +31,8 @@ func help(action string) {
 	fmt.Printf(`
   --config FILE   Read a JSON config. May appear before or after the command.
   --rules SOURCE  Use a YAML file, a directory, a GitHub repository name,
-                  owner/repository, or a GitHub URL.
+                  owner/repository, or a GitHub URL. Append @branch or @tag to a
+                  repository name, e.g. owner/repository@feature/menu.
   --lang LANG     Override the interface and rule languages for this command.
   --log-level LVL Set the log threshold (%s). Default: %s.
   -h, --help      Show this help.

@@ -72,6 +72,7 @@ func TestGitHubDirectoryAndRepositoryQuery(t *testing.T) {
 	sources := []string{
 		"https://github.com/o/r.git?ref=feature%2Fforms&path=rules/a.yml",
 		"https://github.com/o/r/tree/feature/forms/rules",
+		"o/r@feature/forms?path=rules%2Fa.yml",
 	}
 	for _, source := range sources {
 		t.Run(source, func(t *testing.T) {
@@ -91,9 +92,14 @@ func TestGitHubDirectoryAndRepositoryQuery(t *testing.T) {
 				}
 				return nil, fmt.Errorf("unexpected %v", req.URL)
 			})}
-			names, err := (&githubFS{ctx: context.Background(), client: client}).RuleFiles(source)
+			github := &githubFS{ctx: context.Background(), client: client}
+			names, err := github.RuleFiles(ResolveSource(source))
 			if err != nil || !reflect.DeepEqual(names, []string{"rules/a.yml"}) {
 				t.Fatalf("%v %v", names, err)
+			}
+			ruleSource := github.fileSource(names[0])
+			if shortcut, ok := ResolveSingleRuleSource(ruleSource); !ok || shortcut != "https://github.com/o/r?path=rules%2Fa.yml&ref=feature%2Fforms&type=blob" {
+				t.Fatalf("快捷方式未保留分支和规则路径：%s", shortcut)
 			}
 		})
 	}

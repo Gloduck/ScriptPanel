@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,8 +45,13 @@ func TestSourceResolutionPrefersLocalPaths(t *testing.T) {
 	if err := os.MkdirAll(local, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile("project@v1.yml", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ source, want string }{
 		{"owner/project", local},
+		{"project@v1.yml", filepath.Join(base, "project@v1.yml")},
+		{"project@v2.yml", "https://github.com/project?ref=v2.yml"},
 		{"owner", filepath.Dir(local)},
 		{"my-rules", "https://github.com/my-rules"},
 		{"org/tools", "https://github.com/org/tools"},
@@ -67,6 +73,11 @@ func TestGitHubInputAcceptsBareAndQualifiedNames(t *testing.T) {
 		{"octocat/release-tools", "https://github.com/octocat/release-tools"},
 		{"https://github.com/o/r/blob/main/demo.yml", "https://github.com/o/r/blob/main/demo.yml"},
 		{"o/r?ref=main&path=rules", "https://github.com/o/r?ref=main&path=rules"},
+		{"o/r@Feature/菜单+100%#1&x", "https://github.com/o/r?ref=Feature%2F%E8%8F%9C%E5%8D%95%2B100%25%231%26x"},
+		{"r@v1.2.0", "https://github.com/r?ref=v1.2.0"},
+		{"o/r@feature@home?path=rules%2Fdemo.yml", "https://github.com/o/r?path=rules%2Fdemo.yml&ref=feature%40home"},
+		{"o/r?ref=feature%2Ftest", "https://github.com/o/r?ref=feature%2Ftest"},
+		{"https://github.com/o/r/tree/main@work", "https://github.com/o/r/tree/main@work"},
 	} {
 		got, err := GitHubSource(tc.value)
 		if err != nil || got != tc.want {
@@ -76,6 +87,15 @@ func TestGitHubInputAcceptsBareAndQualifiedNames(t *testing.T) {
 	for _, value := range []string{"", "../tools", "./tools", "/local/tools", "owner/repo/extra", "a\\b", "https://example.org/o/r"} {
 		if _, err := GitHubSource(value); err == nil {
 			t.Errorf("GitHubSource accepted %q", value)
+		}
+	}
+	for _, value := range []string{"r@", "o/r@bad ref", "o/r@a//b", "o/r@v1?ref=main", "o/r@v1?GH_TOKEN=test-secret", "o/r@?token=test-secret"} {
+		if _, err := GitHubSource(value); err == nil {
+			t.Errorf("GitHubSource accepted %q", value)
+		}
+		_, err := LoadSource(context.Background(), value)
+		if err == nil || strings.Contains(DiagnosticText(err), "test-secret") {
+			t.Errorf("无效 GitHub 简写未返回脱敏错误：%v", err)
 		}
 	}
 }
@@ -136,7 +156,7 @@ func TestRuleIconIsOptionalString(t *testing.T) {
 }
 
 func TestResolveSingleRuleSourcePinsRemoteYAMLKind(t *testing.T) {
-	const source = "https://github.com/acme/repo?ref=feature%2Fa&path=dir.yaml"
+	const source = "acme/repo@feature/a?path=dir.yaml"
 	resolved, ok := ResolveSingleRuleSource(source)
 	uri, err := url.Parse(resolved)
 	if !ok || err != nil || uri.Host != "github.com" || uri.Path != "/acme/repo" ||

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,12 @@ func (privateRepoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if r.Header.Get("Authorization") != "Bearer test-private-access" {
 		return nil, fmt.Errorf("私库请求缺少指定的测试令牌")
+	}
+	if ref := os.Getenv("SCRIPTPANEL_TEST_EXPECT_REF"); ref != "" && strings.HasPrefix(path, "/repos/example-owner/test-private-rules/commits?") {
+		if path != "/repos/example-owner/test-private-rules/commits?per_page=1&sha="+url.QueryEscape(ref) {
+			return nil, fmt.Errorf("提交查询未使用指定分支或标签")
+		}
+		path = "/repos/example-owner/test-private-rules/commits?per_page=1"
 	}
 	var body string
 	switch path {
@@ -97,16 +104,18 @@ func TestPrivateGitHubCLI(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, config, flag, ghToken, githubToken string
-		single                                   bool
+		name, config, flag, ghToken, githubToken, ref string
+		single                                        bool
 	}{
-		{"flag-owner-repo", "example-owner/unused", "example-owner/test-private-rules", "test-private-access", "unused-fallback", false},
-		{"config-owner-repo", "example-owner/test-private-rules", "", "test-private-access", "", false},
-		{"config-repo", "test-private-rules", "", "", "test-private-access", false},
-		{"single-blob", "", "https://github.com/example-owner/test-private-rules/blob/main/first.yaml", "", "test-private-access", true},
-		{"private-proxy", "test-private-rules", "", "test-private-access", "", false},
-		{"proxy-single", "", "https://github.com/example-owner/test-private-rules/blob/main/first.yaml", "", "", true},
-		{"single-raw", "", "https://raw.githubusercontent.com/example-owner/test-private-rules/main/first.yaml", "test-private-access", "", true},
+		{"flag-owner-repo", "example-owner/unused", "example-owner/test-private-rules", "test-private-access", "unused-fallback", "", false},
+		{"config-owner-repo", "example-owner/test-private-rules", "", "test-private-access", "", "", false},
+		{"config-repo", "test-private-rules", "", "", "test-private-access", "", false},
+		{"config-branch", "example-owner/test-private-rules@Feature/菜单", "", "", "test-private-access", "Feature/菜单", false},
+		{"flag-tag", "", "test-private-rules@v1.2.3", "", "test-private-access", "v1.2.3", false},
+		{"single-blob", "", "https://github.com/example-owner/test-private-rules/blob/main/first.yaml", "", "test-private-access", "", true},
+		{"private-proxy", "test-private-rules", "", "test-private-access", "", "", false},
+		{"proxy-single", "", "https://github.com/example-owner/test-private-rules/blob/main/first.yaml", "", "", "", true},
+		{"single-raw", "", "https://raw.githubusercontent.com/example-owner/test-private-rules/main/first.yaml", "test-private-access", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proxy := ""
@@ -125,6 +134,7 @@ func TestPrivateGitHubCLI(t *testing.T) {
 			cmd := exec.Command(bin, args...)
 			cmd.Dir = t.TempDir()
 			cmd.Env = append(os.Environ(), child+"=1", "GH_TOKEN="+tc.ghToken, "GITHUB_TOKEN="+tc.githubToken)
+			cmd.Env = append(cmd.Env, "SCRIPTPANEL_TEST_EXPECT_REF="+tc.ref)
 			if privateProxy {
 				cmd.Env = append(cmd.Env, "SCRIPTPANEL_TEST_EXPECT_PRIVATE_PROXY=1")
 			}

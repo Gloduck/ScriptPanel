@@ -52,7 +52,10 @@ func NormalizeGitHubProxy(value string) (string, error) {
 }
 
 func (access GitHubAccess) LoadSource(ctx context.Context, source string) ([]Rule, error) {
-	source = ResolveSource(source)
+	source, err := resolveSource(source)
+	if err != nil {
+		return nil, &diagnosticError{cause: err, key: "sources.github.invalid"}
+	}
 	if !strings.Contains(source, "://") {
 		return loadRules(ctx, LocalFileSystem{ctx: ctx}, source)
 	}

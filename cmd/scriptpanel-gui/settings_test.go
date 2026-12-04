@@ -121,7 +121,7 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 		t.Fatal("已存令牌未在密码框中回显")
 	}
 	token.SetText("new-test-token")
-	repo := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
+	repo := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == d.tr("github.repository_hint") })
 	if repo.MultiLine {
 		t.Fatal("默认仓库应使用单行输入框")
 	}
@@ -189,10 +189,10 @@ func TestSettingsSavesGitHubRepositoryInEmptyConfig(t *testing.T) {
 	w.SetContent(d.content())
 	test.Tap(requirePickerControl(t, w.Content(), func(b *widget.Button) bool { return b.Text == "Settings" }))
 	panel := w.Canvas().Overlays().Top()
-	repo := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
-	repo.SetText("org/saved")
+	repo := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == d.tr("github.repository_hint") })
+	repo.SetText("org/saved@feature/Menu")
 	test.Tap(requirePickerControl(t, panel, func(b *widget.Button) bool { return b.Text == "Save" }))
-	if w.Canvas().Overlays().Top() != nil || d.cfg.GitHubRepository != "org/saved" {
+	if w.Canvas().Overlays().Top() != nil || d.cfg.GitHubRepository != "org/saved@feature/Menu" {
 		t.Fatal("设置窗口未保存 GitHub 仓库")
 	}
 	data, err := os.ReadFile(configFile)
@@ -203,7 +203,7 @@ func TestSettingsSavesGitHubRepositoryInEmptyConfig(t *testing.T) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if string(fields["githubRepository"]) != `"org/saved"` || fields["repository"] != nil {
+	if string(fields["githubRepository"]) != `"org/saved@feature/Menu"` || fields["repository"] != nil {
 		t.Fatalf("保存后的 GitHub 仓库键有误：%s", data)
 	}
 }
@@ -215,7 +215,7 @@ func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
 	defer w.Close()
 	local := t.TempDir()
 	d := &desktop{window: w, lang: "en", browseDir: t.TempDir(), cfg: settings.Config{Preferences: settings.Preferences{
-		GitHubToken: "saved-test-token", RuleDirectory: local, GitHubRepository: "org/two",
+		GitHubToken: "saved-test-token", RuleDirectory: local, GitHubRepository: "org/two@v1.0",
 	}}}
 	w.SetContent(d.content())
 	w.Resize(fyne.NewSize(680, 440))
@@ -238,12 +238,12 @@ func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
 	}
 	test.Tap(github)
 	panel := w.Canvas().Overlays().Top()
-	repository := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
+	repository := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == d.tr("github.repository_hint") })
 	token := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.Password })
 	if token.Text != d.cfg.GitHubToken {
 		t.Fatal("手动打开仓库时未使用配置的令牌")
 	}
-	if repository.Text != "org/two" {
+	if repository.Text != "org/two@v1.0" {
 		t.Fatalf("未填入默认仓库 %q", repository.Text)
 	}
 	repository.SetText("manual-repo")

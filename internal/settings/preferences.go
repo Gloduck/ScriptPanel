@@ -43,7 +43,7 @@ func (p *Preferences) normalize() error {
 	p.GitHubRepository = strings.TrimSpace(p.GitHubRepository)
 	if p.GitHubRepository != "" {
 		if _, err := engine.GitHubSource(p.GitHubRepository); err != nil {
-			return fmt.Errorf("GitHub 仓库无效，请填写仓库名、所有者/仓库名或 GitHub HTTPS 链接")
+			return fmt.Errorf("GitHub 仓库无效，请填写仓库名、所有者/仓库名或 GitHub HTTPS 链接，仓库名后可加 @分支或标签")
 		}
 	}
 	return nil
