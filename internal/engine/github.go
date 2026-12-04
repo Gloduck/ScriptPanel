@@ -49,7 +49,12 @@ func LoadSourceWithToken(ctx context.Context, source, token string) ([]Rule, err
 		summary = "GitHub 请求已取消"
 	}
 	if token != "" && strings.Contains(err.Error(), token) {
-		err = errors.New(strings.ReplaceAll(err.Error(), token, "[已隐藏]"))
+		message := strings.ReplaceAll(err.Error(), token, "[已隐藏]")
+		if IsGitHubAuthError(err) {
+			err = fmt.Errorf("%w：%s", errGitHubAuth, message)
+		} else {
+			err = errors.New(message)
+		}
 	}
 	return nil, WithDiagnostic(err, summary)
 }
@@ -111,6 +116,12 @@ func parseRepoURL(source string) (repositorySource, error) {
 	}
 	if !raw && len(parts) <= 2 {
 		r.ref, r.subpath = query.Get("ref"), strings.Trim(query.Get("path"), "/")
+		if query.Get("type") == "blob" {
+			if r.subpath == "" {
+				return r, errors.New("GitHub 文件链接缺少文件路径")
+			}
+			r.kind = "blob"
+		}
 	} else {
 		if raw {
 			r.kind = "blob"
@@ -138,7 +149,7 @@ func parseRepoURL(source string) (repositorySource, error) {
 			return r, fmt.Errorf("GitHub 链接路径无效")
 		}
 	}
-	if r.kind == "blob" {
+	if r.kind == "blob" && len(r.refAndPath) != 0 {
 		segments := strings.Split(strings.Join(r.refAndPath, "/"), "/")
 		if len(segments) >= 2 && segments[0] == "refs" && (segments[1] == "heads" || segments[1] == "tags") {
 			segments = segments[2:]
@@ -181,19 +192,47 @@ func validRepoComponent(s string) bool {
 }
 
 type githubFS struct {
-	ctx    context.Context
-	token  string
-	client *http.Client
-	base   string
-	blobs  map[string]string
-	rawURL string
+	ctx      context.Context
+	token    string
+	client   *http.Client
+	base     string
+	blobs    map[string]string
+	rawURL   string
+	repoURL  string
+	ref      string
+	readable bool
 }
+
+// 将枚举出的单个文件重新交给同一加载器。查询参数区分含斜杠的引用与文件路径。
+func (g *githubFS) fileSource(name string) string {
+	if g.rawURL != "" {
+		return g.rawURL
+	}
+	query := url.Values{"type": {"blob"}, "path": {name}}
+	if g.ref != "" {
+		query.Set("ref", g.ref)
+	}
+	return g.repoURL + "?" + query.Encode()
+}
+
+var errGitHubAuth = errors.New("需要 GitHub 授权")
+
+// IsGitHubAuthError 也识别匿名访问私有仓库时 GitHub 可能返回的 404。
+func IsGitHubAuthError(err error) bool { return errors.Is(err, errGitHubAuth) }
+
 type githubStatus struct {
 	code    int
 	message string
+	auth    bool
 }
 
 func (e *githubStatus) Error() string { return fmt.Sprintf("GitHub HTTP %d: %s", e.code, e.message) }
+func (e *githubStatus) Unwrap() error {
+	if e.auth {
+		return errGitHubAuth
+	}
+	return nil
+}
 func (g *githubFS) get(endpoint, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(g.ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -229,7 +268,7 @@ func (g *githubFS) get(endpoint, accept string) (*http.Response, error) {
 		defer res.Body.Close()
 		var details struct{ Message string }
 		_ = json.NewDecoder(io.LimitReader(res.Body, 8192)).Decode(&details)
-		rateLimited := res.StatusCode == 429 || res.StatusCode == 403 && (res.Header.Get("X-RateLimit-Remaining") == "0" || strings.Contains(strings.ToLower(details.Message), "rate limit"))
+		rateLimited := res.StatusCode == 429 || res.StatusCode == 403 && (res.Header.Get("X-RateLimit-Remaining") == "0" || res.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(details.Message), "rate limit"))
 		if g.token != "" || details.Message == "" {
 			details.Message = http.StatusText(res.StatusCode)
 		}
@@ -256,7 +295,9 @@ func (g *githubFS) get(endpoint, accept string) (*http.Response, error) {
 				details.Message += " 配额重置时间 " + time.Unix(reset, 0).UTC().Format(time.RFC3339)
 			}
 		}
-		return nil, &githubStatus{res.StatusCode, details.Message}
+		auth := res.StatusCode == 401 || res.StatusCode == 403 && !rateLimited ||
+			res.StatusCode == 404 && g.token == "" && !g.readable
+		return nil, &githubStatus{code: res.StatusCode, message: details.Message, auth: auth}
 	}
 	return res, nil
 }
@@ -284,11 +325,12 @@ func (g *githubFS) root(ref string) (string, error) {
 		return "", err
 	}
 	if len(commits) == 0 && ref != "" {
-		return "", &githubStatus{404, "该引用没有提交"}
+		return "", &githubStatus{code: 404, message: "该引用没有提交"}
 	}
 	if len(commits) == 0 || commits[0].Commit.Tree.SHA == "" {
 		return "", errors.New("仓库没有可读取的提交")
 	}
+	g.ref, g.readable = ref, true
 	return commits[0].Commit.Tree.SHA, nil
 }
 func (g *githubFS) resolve(r repositorySource) (tree, subpath string, err error) {
@@ -441,7 +483,7 @@ func (g *githubFS) RuleFiles(source string) ([]string, error) {
 	}
 	if r.owner == "" {
 		if g.token == "" {
-			return nil, errors.New("仅填写仓库名时需要 GitHub Token 获取用户名，也可填写 owner/repo")
+			return nil, fmt.Errorf("%w：仅填写仓库名时需要 GitHub Token 获取用户名，也可填写 owner/repo", errGitHubAuth)
 		}
 		var user struct{ Login string }
 		if _, err := g.getJSON("https://api.github.com/user", &user); err != nil {
@@ -452,14 +494,16 @@ func (g *githubFS) RuleFiles(source string) ([]string, error) {
 		}
 		r.owner = user.Login
 	}
-	g.rawURL = ""
+	g.rawURL, g.ref, g.readable = "", "", false
 	if g.token == "" {
 		g.rawURL = r.rawURL
 	}
 	if g.rawURL != "" {
 		return []string{g.rawURL}, nil
 	}
-	g.base = "https://api.github.com/repos/" + url.PathEscape(r.owner) + "/" + url.PathEscape(r.repo)
+	repoPath := url.PathEscape(r.owner) + "/" + url.PathEscape(r.repo)
+	g.repoURL = "https://github.com/" + repoPath
+	g.base = "https://api.github.com/repos/" + repoPath
 	sha, subpath, err := g.resolve(r)
 	if err != nil {
 		return nil, err

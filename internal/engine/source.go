@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,18 @@ type SourceLoad struct {
 	Issues []error
 }
 
+// 保留原始错误链供交互界面分类，对外显示的内容仍是脱敏的诊断摘要。
+type sourceIssue struct {
+	index int
+	err   error
+}
+
+func (e *sourceIssue) Error() string {
+	return fmt.Sprintf("来源 %d: %s", e.index, DiagnosticText(e.err))
+}
+func (e *sourceIssue) DiagnosticText() string { return e.Error() }
+func (e *sourceIssue) Unwrap() error          { return e.err }
+
 func LoadSources(ctx context.Context, sources []string, token string) SourceLoad {
 	var result SourceLoad
 	seen := make(map[string]bool)
@@ -27,7 +40,7 @@ func LoadSources(ctx context.Context, sources []string, token string) SourceLoad
 		}
 		rules, err := LoadSourceWithToken(ctx, source, token)
 		if err != nil {
-			result.Issues = append(result.Issues, fmt.Errorf("来源 %d: %s", index+1, DiagnosticText(err)))
+			result.Issues = append(result.Issues, &sourceIssue{index + 1, err})
 			continue
 		}
 		result.Loaded++
@@ -100,5 +113,51 @@ func ResolveSource(source string) string {
 		}
 		return source
 	}
+	// 缺失的单个 YAML 文件名不当作 GitHub 仓库简写。
+	if !strings.ContainsAny(source, "/?") && yamlName(source) {
+		return source
+	}
 	return remote
+}
+
+func yamlName(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".yaml" || ext == ".yml"
+}
+
+// IsSingleRuleSource 判断显式单窗口参数是否指向一个 YAML 文件，不枚举目录。
+func IsSingleRuleSource(source string) bool {
+	_, ok := ResolveSingleRuleSource(source)
+	return ok
+}
+
+// ResolveSingleRuleSource 为显式单文件模式固定目标，避免将以 .yaml 命名的远程目录作为规则加载。
+func ResolveSingleRuleSource(source string) (string, bool) {
+	source = ResolveSource(source)
+	if strings.Contains(source, "://") {
+		r, err := parseRepoURL(source)
+		if err != nil || r.kind == "tree" {
+			return "", false
+		}
+		if r.kind == "blob" && len(r.refAndPath) > 0 {
+			return source, yamlName(r.refAndPath[len(r.refAndPath)-1])
+		}
+		if !yamlName(r.subpath) {
+			return "", false
+		}
+		u, _ := url.Parse(source) // parseRepoURL 已验证此 URL。
+		q := u.Query()
+		q.Set("type", "blob")
+		u.RawQuery = q.Encode()
+		return u.String(), true
+	}
+	if !yamlName(source) {
+		return "", false
+	}
+	info, err := os.Stat(source)
+	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return "", false
+	}
+	abs, err := filepath.Abs(source)
+	return abs, err == nil
 }

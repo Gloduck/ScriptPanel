@@ -11,6 +11,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"scriptpanel/internal/engine"
 	"scriptpanel/internal/logging"
@@ -197,7 +198,14 @@ func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
 		t.Fatal("打开目录应定位到设置中的本地路径")
 	}
 	test.Tap(requirePickerControl(t, picker, func(b *widget.Button) bool { return b.Text == "Cancel" }))
-	test.Tap(requirePickerControl(t, w.Content(), func(b *widget.Button) bool { return b.Text == "GitHub…" }))
+	github := requirePickerControl(t, w.Content(), func(b *widget.Button) bool { return b.Text == "GitHub" })
+	if github.Icon == nil || github.Size().Width < github.MinSize().Width {
+		t.Fatal("GitHub 按钮应完整显示图标和名称")
+	}
+	if d.title.Size().Width < fyne.MeasureText(d.title.Text, theme.Size(d.title.SizeName), d.title.TextStyle).Width {
+		t.Fatal("窄窗口中工具栏不应挤掉 ScriptPanel 标题")
+	}
+	test.Tap(github)
 	panel := w.Canvas().Overlays().Top()
 	repository := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.PlaceHolder == "Repository or owner/repository" })
 	token := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.Password })

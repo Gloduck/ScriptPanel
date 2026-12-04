@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,5 +77,71 @@ func TestGitHubInputAcceptsBareAndQualifiedNames(t *testing.T) {
 		if _, err := GitHubSource(value); err == nil {
 			t.Errorf("GitHubSource accepted %q", value)
 		}
+	}
+}
+
+func TestExplicitLocalYAMLSourceLoadsOnlySelectedFile(t *testing.T) {
+	dir := t.TempDir()
+	selected := filepath.Join(dir, "chosen.yml")
+	if err := os.WriteFile(selected, []byte("id: chosen\nfunctions: []"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other.yaml"), []byte("!invalid rule"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := LoadSources(context.Background(), []string{selected}, "")
+	if result.Loaded != 1 || len(result.Issues) != 0 || len(result.Rules) != 1 || result.Rules[0].ID != "chosen" || result.Rules[0].Source != selected || !IsSingleRuleSource(selected) || IsSingleRuleSource(dir) {
+		t.Fatalf("单文件来源读取了其他文件或未载入：%+v", result)
+	}
+}
+
+func TestSingleRuleSourceRecognizesRemoteFileLocators(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		single bool
+	}{
+		{"https://github.com/o/r/blob/main/rules/tool.yaml", true},
+		{"https://raw.githubusercontent.com/o/r/main/rules/tool.yml", true},
+		{"https://github.com/o/r?ref=feature%2Fmenu&path=rules%2Ftool.yaml", true},
+		{"https://github.com/o/r/tree/main/rules", false},
+		{"https://github.com/o/r/blob/main/README.md", false},
+		{"https://raw.githubusercontent.com/o/r/main/README.md", false},
+		{"https://github.com/o/r?path=rules", false},
+		{"https://github.com/o/r", false},
+	} {
+		if got := IsSingleRuleSource(tc.source); got != tc.single {
+			t.Errorf("IsSingleRuleSource(%q) = %t，期望 %t", tc.source, got, tc.single)
+		}
+	}
+}
+
+func TestRuleIconIsOptionalString(t *testing.T) {
+	for _, tc := range []struct {
+		field, want string
+		good        bool
+	}{
+		{"", "", true},
+		{"icon: ''\n", "", true},
+		{"icon: https://example.org/icon.png\n", "https://example.org/icon.png", true},
+		{"icon: '<svg/>'\n", "<svg/>", true},
+		{"icon: null\n", "", false},
+		{"icon: 42\n", "", false},
+		{"icon: {path: icon.png}\n", "", false},
+	} {
+		rule, err := ParseRule([]byte("id: icon\nfunctions: []\n" + tc.field))
+		if (err == nil) != tc.good || (tc.good && rule.Icon != tc.want) {
+			t.Errorf("图标字段 %q：读取得到 %q，错误 %v", tc.field, rule.Icon, err)
+		}
+	}
+}
+
+func TestResolveSingleRuleSourcePinsRemoteYAMLKind(t *testing.T) {
+	const source = "https://github.com/acme/repo?ref=feature%2Fa&path=dir.yaml"
+	resolved, ok := ResolveSingleRuleSource(source)
+	uri, err := url.Parse(resolved)
+	if !ok || err != nil || uri.Host != "github.com" || uri.Path != "/acme/repo" ||
+		uri.Query().Get("ref") != "feature/a" || uri.Query().Get("path") != "dir.yaml" ||
+		uri.Query().Get("type") != "blob" {
+		t.Fatalf("单文件解析没有固定条目类型：%q，%t，%v", resolved, ok, err)
 	}
 }

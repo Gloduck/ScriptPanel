@@ -17,6 +17,7 @@ import (
 
 type Rule struct {
 	ID                 string
+	Source, Icon       string
 	Title, Description any
 	Platforms          []string
 	Functions          []Function
@@ -48,6 +49,10 @@ type LocalFileSystem struct{ ctx context.Context }
 func (LocalFileSystem) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
 func (l LocalFileSystem) RuleFiles(source string) ([]string, error) {
 	info, err := os.Stat(source)
+	if err != nil {
+		return nil, err
+	}
+	source, err = filepath.Abs(source)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +103,10 @@ func loadRules(ctx context.Context, sourceFS FileSystem, source string) ([]Rule,
 		if ids[rule.ID] {
 			return nil, fmt.Errorf("%s: 重复的工具 ID %s", path, rule.ID)
 		}
+		rule.Source = path
+		if github, ok := sourceFS.(*githubFS); ok {
+			rule.Source = github.fileSource(path)
+		}
 		ids[rule.ID] = true
 		result = append(result, rule)
 	}
@@ -124,6 +133,12 @@ func ParseRule(data []byte) (Rule, error) {
 		return Rule{}, err
 	}
 	rule := Rule{ID: id}
+	if icon, exists := source["icon"]; exists {
+		var ok bool
+		if rule.Icon, ok = icon.(string); !ok {
+			return Rule{}, fmt.Errorf("icon 需要字符串")
+		}
+	}
 	if rule.Title, err = textOr(source, "title", id); err != nil {
 		return Rule{}, err
 	}

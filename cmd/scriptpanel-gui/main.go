@@ -18,21 +18,30 @@ import (
 	"scriptpanel/internal/engine"
 	"scriptpanel/internal/logging"
 	"scriptpanel/internal/settings"
+	"scriptpanel/internal/shortcut"
 	"scriptpanel/internal/tools"
 )
 
 //go:embed assets/scriptpanel.png
 var applicationIcon []byte
 
+//go:embed assets/github.svg
+var githubSVG []byte
+
+var githubIcon = theme.NewThemedResource(fyne.NewStaticResource("github.svg", githubSVG))
+
 type desktop struct {
 	window                            fyne.Window
 	cfg                               settings.Config
 	lang                              string
+	singleFile                        bool
+	title                             *widget.Label
+	authorize                         *widget.Button
 	rules                             []engine.Rule
 	selected                          int
 	toolList                          *widget.List
 	sourceButtons                     *fyne.Container
-	catalogue                         *container.Split
+	catalogue                         fyne.CanvasObject
 	runPage, sources                  *fyne.Container
 	groups, fields                    *fyne.Container
 	description, sourceStatus, status *widget.Label
@@ -59,16 +68,26 @@ func (d *desktop) tr(chinese, english string) string {
 func (d *desktop) content() fyne.CanvasObject {
 	title := widget.NewLabelWithStyle("ScriptPanel", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	title.SizeName = theme.SizeNameHeadingText
-	openFile := widget.NewButtonWithIcon(d.tr("打开规则", "Open rule"), theme.DocumentIcon(), func() {
-		d.pickSource(engine.Field{Title: d.tr("打开规则", "Open rule"), Kind: "file", Mode: "file", Extensions: []string{".yaml", ".yml"}, Required: true})
-	})
-	openFolder := widget.NewButtonWithIcon(d.tr("打开目录", "Open folder"), theme.FolderOpenIcon(), func() {
-		d.pickSource(engine.Field{Title: d.tr("打开规则目录", "Open rules folder"), Kind: "file", Mode: "directory", Required: true})
-	})
-	openGitHub := widget.NewButton("GitHub…", d.openGitHub)
-	openSettings := widget.NewButtonWithIcon(d.tr("设置", "Settings"), theme.SettingsIcon(), d.openSettings)
-	d.sources = container.NewHBox(openFile, openFolder, openGitHub, openSettings)
-	header := container.NewHBox(title, widget.NewLabel(settings.PrivilegeLabel(d.lang)), layout.NewSpacer(), d.sources)
+	d.title = title
+	d.sources = container.NewHBox()
+	if d.singleFile {
+		d.sources.Hide()
+	} else {
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("打开规则", "Open rule"), theme.DocumentIcon(), func() {
+			d.pickSource(engine.Field{Title: d.tr("打开规则", "Open rule"), Kind: "file", Mode: "file", Extensions: []string{".yaml", ".yml"}, Required: true})
+		}))
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("打开目录", "Open folder"), theme.FolderOpenIcon(), func() {
+			d.pickSource(engine.Field{Title: d.tr("打开规则目录", "Open rules folder"), Kind: "file", Mode: "directory", Required: true})
+		}))
+		d.sources.Add(widget.NewButtonWithIcon("GitHub", githubIcon, d.openGitHub))
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("快捷方式", "Shortcuts"), theme.ComputerIcon(), d.openShortcuts))
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("设置", "Settings"), theme.SettingsIcon(), d.openSettings))
+	}
+	title.Truncation = fyne.TextTruncateEllipsis
+	header := container.NewBorder(nil, nil, nil, widget.NewLabel(settings.PrivilegeLabel(d.lang)), title)
+	if !d.singleFile {
+		header = container.NewVBox(header, d.sources)
+	}
 	d.toolList = widget.NewList(func() int { return len(d.rules) }, func() fyne.CanvasObject {
 		return widget.NewLabel("")
 	}, func(id widget.ListItemID, obj fyne.CanvasObject) {
@@ -106,14 +125,25 @@ func (d *desktop) content() fyne.CanvasObject {
 	d.stopLoading.Hide()
 	d.back = widget.NewButtonWithIcon(d.tr("返回", "Back"), theme.NavigateBackIcon(), d.returnToCatalogue)
 	d.sourceButtons = container.NewVBox()
-	d.resetSourceChoices()
+	if d.singleFile {
+		d.sourceButtons.Hide()
+		d.toolList.Hide()
+	} else {
+		d.resetSourceChoices()
+	}
 	rulesTitle := widget.NewLabelWithStyle(d.tr("规则", "Rules"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	sidebar := container.NewBorder(container.NewVBox(d.sourceButtons, rulesTitle), nil, nil, nil, d.toolList)
-	controls := container.NewHBox(layout.NewSpacer(), d.stopLoading)
+	d.authorize = widget.NewButton(d.tr("重新授权", "Retry authorization"), nil)
+	d.authorize.Hide()
+	controls := container.NewHBox(layout.NewSpacer(), d.authorize, d.stopLoading)
 	right := container.NewBorder(container.NewVBox(d.description, widget.NewSeparator()), controls, nil, nil,
 		container.NewVScroll(container.NewVBox(d.sourceStatus, d.groups)))
-	d.catalogue = container.NewHSplit(sidebar, container.NewPadded(right))
-	d.catalogue.Offset = 0.24
+	d.catalogue = container.NewPadded(right)
+	if !d.singleFile {
+		split := container.NewHSplit(sidebar, d.catalogue)
+		split.Offset = 0.24
+		d.catalogue = split
+	}
 	d.runScroll = container.NewVScroll(container.NewVBox(d.status, d.downloaded, d.progress, d.fields))
 	runHeader := container.NewBorder(nil, nil, nil, container.NewHBox(d.outcome, d.stop, d.back), d.active)
 	d.runPage = container.New(layout.NewCustomPaddedLayout(12, 12, 16, 16),
@@ -136,7 +166,7 @@ func (d *desktop) showSourceButtons(active string) {
 	for _, source := range d.cfg.Sources() {
 		label, icon := d.tr("本地规则目录", "Local rules"), theme.FolderOpenIcon()
 		if strings.Contains(source, "://") {
-			label, icon = d.tr("GitHub 仓库", "GitHub repository"), theme.DownloadIcon()
+			label, icon = d.tr("GitHub 仓库", "GitHub repository"), githubIcon
 		}
 		button := widget.NewButtonWithIcon(label, icon, func() { d.loadWithToken(source, d.cfg.GitHubToken) })
 		button.Alignment = widget.ButtonAlignLeading
@@ -213,7 +243,9 @@ func (d *desktop) returnToCatalogue() {
 	d.closePicker()
 	d.runPage.Hide()
 	setLabel(d.status, "")
-	d.sources.Show()
+	if !d.singleFile {
+		d.sources.Show()
+	}
 	d.catalogue.Show()
 	if d.launcher != nil {
 		d.window.Canvas().Focus(d.launcher)
@@ -246,6 +278,10 @@ func (d *desktop) applyPreferences(p settings.Preferences) error {
 }
 
 func (d *desktop) loadWithToken(source, token string) {
+	d.startLoad(source, token, true, false)
+}
+
+func (d *desktop) startLoad(source, token string, prompt, saveToken bool) {
 	if d.runPage.Visible() || d.closing {
 		return
 	}
@@ -255,6 +291,7 @@ func (d *desktop) loadWithToken(source, token string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.sourceCtx, d.cancelSource = ctx, cancel
 	d.groups.Hide()
+	d.authorize.Hide()
 	d.stopLoading.Show()
 	setLabel(d.sourceStatus, d.tr("正在读取规则…", "Loading rules…"))
 	go func() {
@@ -262,7 +299,17 @@ func (d *desktop) loadWithToken(source, token string) {
 		if ctx.Err() != nil {
 			return
 		}
-		fyne.Do(func() { d.finishLoad(ctx, source, result) })
+		fyne.Do(func() {
+			if d.sourceCtx != ctx || d.closing {
+				return
+			}
+			d.finishLoad(ctx, source, result)
+			if result.Loaded > 0 && saveToken {
+				d.saveAccessToken(token)
+			} else if prompt && result.Loaded == 0 && slices.ContainsFunc(result.Issues, engine.IsGitHubAuthError) {
+				d.askAccessToken(func(value string, save bool) { d.startLoad(source, value, false, save) })
+			}
+		})
 	}()
 }
 
@@ -284,12 +331,33 @@ func (d *desktop) finishLoad(ctx context.Context, source string, result engine.S
 	}
 	if result.Loaded == 0 && len(result.Issues) > 0 {
 		setLabel(d.sourceStatus, d.tr("规则加载失败", "Could not load rules"))
+		if d.singleFile {
+			switch {
+			case slices.ContainsFunc(result.Issues, engine.IsGitHubAuthError):
+				setLabel(d.sourceStatus, d.tr("无法访问 GitHub 规则。请检查仓库地址，或使用有读取权限的令牌重新授权。", "Cannot access the GitHub rule. Check the repository address or retry with a token that has read access."))
+				d.authorize.OnTapped = func() {
+					d.askAccessToken(func(value string, save bool) { d.startLoad(source, value, false, save) })
+				}
+				d.authorize.Show()
+			case strings.Contains(source, "://"):
+				setLabel(d.sourceStatus, d.tr("无法加载 GitHub 规则。请检查文件地址和网络连接。", "Could not load the GitHub rule. Check the file URL and your network connection."))
+			default:
+				setLabel(d.sourceStatus, d.tr("无法加载此规则文件。若文件已移动，请在完整面板的「快捷方式」中更新文件路径。", "Could not load this rule file. If it moved, open Shortcuts in the full panel to update its path."))
+			}
+		}
 		return
 	}
 	if source != "" && !strings.Contains(source, "://") {
 		d.browseDir = nearestDirectory(source)
 	}
-	d.showSourceButtons(source)
+	if !d.singleFile {
+		d.showSourceButtons(source)
+	}
+	if d.singleFile && len(result.Rules) > 1 {
+		d.applyRules(nil)
+		setLabel(d.sourceStatus, d.tr("单窗口需要一个单独的 YAML 规则文件。", "Single-window mode requires one YAML rule file."))
+		return
+	}
 	d.applyRules(result.Rules)
 	if len(result.Issues) > 0 {
 		setLabel(d.sourceStatus, d.tr("已加载可用规则，部分来源或工具已跳过。", "Available rules loaded. Some sources or tools were skipped."))
@@ -306,7 +374,11 @@ func (d *desktop) applyRules(rules []engine.Rule) {
 	d.toolList.UnselectAll()
 	d.toolList.Refresh()
 	if len(d.rules) > 0 {
-		d.toolList.Select(0)
+		if d.singleFile {
+			d.selectTool(0)
+		} else {
+			d.toolList.Select(0)
+		}
 		return
 	}
 	d.selected = -1
@@ -321,6 +393,15 @@ func (d *desktop) selectTool(i int) {
 	}
 	d.selected = i
 	r := d.rules[i]
+	if d.singleFile {
+		name := engine.Localized(r.Title, d.lang)
+		if name == "" {
+			name = r.ID
+		}
+		d.title.SetText(name)
+		d.window.SetTitle(name)
+		d.setRuleIcon(r)
+	}
 	d.description.SetText(engine.Localized(r.Description, d.lang))
 	d.groups.RemoveAll()
 	for _, group := range r.FunctionGroups() {
@@ -503,6 +584,7 @@ func (ui *interaction) Form(ctx context.Context, step, title string, fields []en
 func main() {
 	config, configErr := settings.Load()
 	rules := flag.String("rules", "", "Open a YAML file, directory or GitHub repository at startup")
+	single := flag.Bool("single-window", false, "Show only the functions of one local or GitHub YAML file selected by --rules")
 	locale := flag.String("lang", config.Lang, "Display language, such as zh or en")
 	flag.Parse()
 	setDesktopLogLevel(config.LogLevel)
@@ -515,16 +597,15 @@ func main() {
 	a := app.NewWithID("org.scriptpanel.desktop")
 	a.SetIcon(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
 	w := a.NewWindow("ScriptPanel")
-	d := &desktop{window: w, lang: *locale, selected: -1, cfg: config}
+	d := &desktop{window: w, lang: *locale, selected: -1, cfg: config, singleFile: *single}
 	w.SetContent(d.content())
 	w.SetCloseIntercept(func() {
+		d.closing = true
 		d.closePicker()
 		if d.cancelSource != nil {
-			d.closing = true
 			d.cancelOperation()
 		}
 		if d.cancel != nil {
-			d.closing = true
 			d.cancelOperation()
 			return
 		}
@@ -536,8 +617,37 @@ func main() {
 		desktopLog.Logf(logging.Error, "读取配置失败: %s", engine.DiagnosticText(configErr))
 		setLabel(d.sourceStatus, d.tr("配置未加载，请选择规则来源。", "Configuration unavailable. Choose a rule source."))
 	}
-	if *rules != "" {
-		d.load(*rules)
-	}
+	d.openStartupSource(*rules)
 	w.ShowAndRun()
+}
+
+func (d *desktop) openStartupSource(source string) {
+	if d.singleFile {
+		resolved, ok := engine.ResolveSingleRuleSource(source)
+		if !ok {
+			setLabel(d.sourceStatus, d.tr("--single-window 需要通过 --rules 指定一个 YAML 文件。", "--single-window requires one YAML file selected with --rules."))
+			return
+		}
+		source = resolved
+	}
+	if source != "" {
+		d.load(source)
+	}
+}
+
+func (d *desktop) setRuleIcon(r engine.Rule) {
+	d.window.SetIcon(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
+	if r.Icon == "" {
+		return
+	}
+	go func() {
+		icon, err := shortcut.LoadIcon(context.Background(), r.Icon)
+		if err == nil && len(icon) > 0 {
+			fyne.Do(func() {
+				if !d.closing && d.selected >= 0 && d.selected < len(d.rules) && d.rules[d.selected].Source == r.Source {
+					d.window.SetIcon(fyne.NewStaticResource("rule.png", icon))
+				}
+			})
+		}
+	}()
 }

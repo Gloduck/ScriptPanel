@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -57,6 +58,12 @@ func TestPrivateGitHubSourcesUseAuthenticatedSnapshot(t *testing.T) {
 			r, err := LoadRules(&githubFS{ctx: context.Background(), client: client, token: secret}, tc.source)
 			if err != nil || len(r) != 1 || r[0].ID != "private" || tc.infer != (userCalls == 1) {
 				t.Fatalf("loaded=%v infer requests=%d err=%v", r, userCalls, err)
+			}
+			precise, err := url.Parse(r[0].Source)
+			if err != nil || precise.Host != "github.com" || precise.Path != "/team/RulesRepo" ||
+				precise.Query().Get("path") != "rules/a.yml" || precise.Query().Get("ref") != tc.ref ||
+				strings.Contains(r[0].Source, secret) || !IsSingleRuleSource(r[0].Source) {
+				t.Fatalf("规则来源没有保留可重新加载的单文件定位：%q，%v", r[0].Source, err)
 			}
 		})
 	}
@@ -153,5 +160,46 @@ func TestGitHubStatusHints(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "untrusted") {
 			t.Fatalf("%d: %v", code, err)
 		}
+	}
+}
+
+func TestGitHubRetryDistinguishesAuthorizationFromOtherFailures(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	for _, tc := range []struct {
+		name, token       string
+		code              int
+		rateLimited, want bool
+	}{
+		{"unauthorized", "fake-token", 401, false, true},
+		{"forbidden", "", 403, false, true},
+		{"possiblyPrivate", "", 404, false, true},
+		{"knownCredentialNotFound", "fake-token", 404, false, false},
+		{"rateLimitHeader", "", 403, true, false},
+		{"tooManyRequests", "", 429, false, false},
+		{"server", "", 500, false, false},
+		{"network", "", 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = old })
+			http.DefaultTransport = githubTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "api.github.com" {
+					t.Fatalf("请求了非预期的来源：%s", req.URL.Host)
+				}
+				if tc.code == 0 {
+					return nil, fmt.Errorf("fixture network error")
+				}
+				res := mockResponse(tc.code, `{"message":"fixture"}`, "")
+				if tc.rateLimited {
+					res.Header.Set("X-RateLimit-Remaining", "0")
+				}
+				return res, nil
+			})
+			got := LoadSources(context.Background(), []string{"https://github.com/team/rules"}, tc.token)
+			if len(got.Issues) != 1 || got.Loaded != 0 || IsGitHubAuthError(got.Issues[0]) != tc.want {
+				t.Fatalf("授权重试判断错误：%+v，期望 %t", got, tc.want)
+			}
+		})
 	}
 }
