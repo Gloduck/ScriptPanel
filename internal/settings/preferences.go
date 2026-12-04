@@ -12,6 +12,7 @@ import (
 )
 
 type Preferences struct {
+	UILanguage         string `json:"uiLanguage"`
 	LogLevel           string `json:"logLevel"`
 	RuleDirectory      string `json:"ruleDirectory"`
 	GitHubToken        string `json:"githubToken"`
@@ -85,6 +86,9 @@ func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
 	}
 	if edited.LogLevel != cfg.LogLevel {
 		set("logLevel", edited.LogLevel)
+	}
+	if edited.UILanguage != cfg.UILanguage {
+		set("uiLanguage", edited.UILanguage)
 	}
 	if edited.GitHubRepository != cfg.GitHubRepository {
 		set("githubRepository", edited.GitHubRepository)

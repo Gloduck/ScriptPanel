@@ -3,5 +3,6 @@
   "githubRepository": "",
   "githubProxy": "",
   "githubProxyPrivate": false,
-  "lang": ""
+  "lang": "",
+  "uiLanguage": ""
 }

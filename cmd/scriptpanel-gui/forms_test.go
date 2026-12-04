@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -59,8 +60,24 @@ func TestResultPageShowsOnlyRuleMessage(t *testing.T) {
 			Status: "failed", Message: message,
 			Diagnostics: []string{"private tool diagnostic"}, RollbackErrors: []string{"private rollback diagnostic"},
 		})
-		if d.status.Text != message || d.outcome.Text != d.tr(stepStates["failed"], "failed") {
+		if d.status.Text != message || d.outcome.Text != d.tr("state.failed") {
 			t.Fatalf("结果标题 %q，正文 %q", d.outcome.Text, d.status.Text)
 		}
+	}
+}
+
+func TestFormValidationUsesInterfaceLanguage(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	w := a.NewWindow("ScriptPanel")
+	defer w.Close()
+	d := &desktop{window: w, lang: "zh", uiLocale: "en"}
+	w.SetContent(d.content())
+	response := make(chan map[string]any, 1)
+	d.showForm(context.Background(), "作者定义的表单", []engine.Field{{Key: "demo", Title: "作者定义的字段", Kind: "input", Required: true}}, response)
+	requirePickerControl(t, d.fields, func(l *widget.Label) bool { return strings.Contains(l.Text, "作者定义的字段") })
+	test.Tap(requirePickerControl(t, d.fields, func(b *widget.Button) bool { return b.Text == "Submit" }))
+	if !strings.Contains(strings.ToLower(d.status.Text), "required") || len(response) != 0 {
+		t.Fatalf("界面校验错误 %q", d.status.Text)
 	}
 }

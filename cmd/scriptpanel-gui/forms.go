@@ -44,7 +44,7 @@ func (d *desktop) showForm(ctx context.Context, title string, fields []engine.Fi
 		d.fields.Add(container.NewVBox(widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), e.control))
 	}
 	submitted := false
-	confirm := widget.NewButton(d.tr("提交", "Submit"), func() {
+	confirm := widget.NewButton(d.tr("form.submit"), func() {
 		if submitted || ctx.Err() != nil {
 			return
 		}
@@ -57,7 +57,7 @@ func (d *desktop) showForm(ctx context.Context, title string, fields []engine.Fi
 			}
 			values[fields[i].Key] = value
 		}
-		values, err := engine.Submit(fields, values)
+		values, err := engine.SubmitLocalized(fields, values, d.interfaceLocale())
 		if err != nil {
 			setLabel(d.status, d.validationHint(err))
 			return
@@ -73,8 +73,8 @@ func (d *desktop) showForm(ctx context.Context, title string, fields []engine.Fi
 func (d *desktop) validationHint(err error) string {
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
-		desktopLog.Logf(logging.Warn, "校验所选路径失败: %s", engine.DiagnosticText(err))
-		return d.tr("所选路径不可访问，请重新选择。", "Choose an accessible file or folder.")
+		desktopLog.Logf(logging.Warn, d.tr("log.validate_path"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
+		return d.tr("form.inaccessible_path")
 	}
 	return err.Error()
 }
@@ -104,7 +104,7 @@ func (d *desktop) editor(f engine.Field) editor {
 		return editor{check, func() (any, error) { return check.Checked, nil }}
 	case "select":
 		choices := widget.NewSelect(optionLabels(f.Options), nil)
-		choices.PlaceHolder = d.tr("请选择", "Select")
+		choices.PlaceHolder = d.tr("form.select")
 		for i, o := range f.Options {
 			if reflect.DeepEqual(o.Value, f.Value) {
 				choices.SetSelectedIndex(i)
@@ -153,10 +153,10 @@ func (d *desktop) editor(f engine.Field) editor {
 				return nil, nil
 			}
 			if err := date.Validate(); err != nil {
-				return nil, errors.New(d.tr("请输入有效日期", "Enter a valid date"))
+				return nil, errors.New(d.tr("form.invalid_date"))
 			}
 			if date.Date == nil {
-				return nil, fmt.Errorf("无效日期")
+				return nil, errors.New(d.tr("form.invalid_date"))
 			}
 			return date.Date.Format(time.DateOnly), nil
 		}}
@@ -177,7 +177,7 @@ func (d *desktop) editor(f engine.Field) editor {
 				var value any
 				err := json.Unmarshal([]byte(entry.Text), &value)
 				if _, ok := value.(float64); err != nil || !ok {
-					return nil, errors.New(d.tr("请输入数字", "Enter a number"))
+					return nil, errors.New(d.tr("form.invalid_number"))
 				}
 				return value, nil
 			}

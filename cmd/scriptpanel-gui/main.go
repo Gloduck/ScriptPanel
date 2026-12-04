@@ -16,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/i18n"
 	"scriptpanel/internal/logging"
 	"scriptpanel/internal/settings"
 	"scriptpanel/internal/shortcut"
@@ -34,6 +35,8 @@ type desktop struct {
 	window                            fyne.Window
 	cfg                               settings.Config
 	lang                              string
+	uiLocale, langOverride            string
+	activeSource, sourceMessage       string
 	singleFile                        bool
 	title                             *widget.Label
 	authorize                         *widget.Button
@@ -58,11 +61,17 @@ type desktop struct {
 	closing                           bool
 }
 
-func (d *desktop) tr(chinese, english string) string {
-	if strings.HasPrefix(strings.ToLower(d.lang), "zh") {
-		return chinese
+func (d *desktop) interfaceLocale() string {
+	if d.uiLocale != "" {
+		return d.uiLocale
 	}
-	return english
+	return d.lang
+}
+func (d *desktop) tr(key string) string { return i18n.Text(d.interfaceLocale(), key) }
+
+func (d *desktop) setSourceMessage(key string) {
+	d.sourceMessage = key
+	setLabel(d.sourceStatus, d.tr(key))
 }
 
 func (d *desktop) content() fyne.CanvasObject {
@@ -73,18 +82,18 @@ func (d *desktop) content() fyne.CanvasObject {
 	if d.singleFile {
 		d.sources.Hide()
 	} else {
-		d.sources.Add(widget.NewButtonWithIcon(d.tr("打开规则", "Open rule"), theme.DocumentIcon(), func() {
-			d.pickSource(engine.Field{Title: d.tr("打开规则", "Open rule"), Kind: "file", Mode: "file", Extensions: []string{".yaml", ".yml"}, Required: true})
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("main.open_rule"), theme.DocumentIcon(), func() {
+			d.pickSource(engine.Field{Title: d.tr("main.choose_rule"), Kind: "file", Mode: "file", Extensions: []string{".yaml", ".yml"}, Required: true})
 		}))
-		d.sources.Add(widget.NewButtonWithIcon(d.tr("打开目录", "Open folder"), theme.FolderOpenIcon(), func() {
-			d.pickSource(engine.Field{Title: d.tr("打开规则目录", "Open rules folder"), Kind: "file", Mode: "directory", Required: true})
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("main.open_folder"), theme.FolderOpenIcon(), func() {
+			d.pickSource(engine.Field{Title: d.tr("main.choose_folder"), Kind: "file", Mode: "directory", Required: true})
 		}))
 		d.sources.Add(widget.NewButtonWithIcon("GitHub", githubIcon, d.openGitHub))
-		d.sources.Add(widget.NewButtonWithIcon(d.tr("快捷方式", "Shortcuts"), theme.ComputerIcon(), d.openShortcuts))
-		d.sources.Add(widget.NewButtonWithIcon(d.tr("设置", "Settings"), theme.SettingsIcon(), d.openSettings))
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("shortcuts.title"), theme.ComputerIcon(), d.openShortcuts))
+		d.sources.Add(widget.NewButtonWithIcon(d.tr("settings.title"), theme.SettingsIcon(), d.openSettings))
 	}
 	title.Truncation = fyne.TextTruncateEllipsis
-	header := container.NewBorder(nil, nil, nil, widget.NewLabel(settings.PrivilegeLabel(d.lang)), title)
+	header := container.NewBorder(nil, nil, nil, widget.NewLabel(settings.PrivilegeLabel(d.interfaceLocale())), title)
 	if !d.singleFile {
 		header = container.NewVBox(header, d.sources)
 	}
@@ -120,10 +129,10 @@ func (d *desktop) content() fyne.CanvasObject {
 	d.progress.Hide()
 	d.groups = container.NewVBox()
 	d.fields = container.NewVBox()
-	d.stop = widget.NewButtonWithIcon(d.tr("取消", "Cancel"), theme.CancelIcon(), d.cancelOperation)
-	d.stopLoading = widget.NewButtonWithIcon(d.tr("取消", "Cancel"), theme.CancelIcon(), d.cancelOperation)
+	d.stop = widget.NewButtonWithIcon(d.tr("common.cancel"), theme.CancelIcon(), d.cancelOperation)
+	d.stopLoading = widget.NewButtonWithIcon(d.tr("common.cancel"), theme.CancelIcon(), d.cancelOperation)
 	d.stopLoading.Hide()
-	d.back = widget.NewButtonWithIcon(d.tr("返回", "Back"), theme.NavigateBackIcon(), d.returnToCatalogue)
+	d.back = widget.NewButtonWithIcon(d.tr("common.back"), theme.NavigateBackIcon(), d.returnToCatalogue)
 	d.sourceButtons = container.NewVBox()
 	if d.singleFile {
 		d.sourceButtons.Hide()
@@ -131,9 +140,9 @@ func (d *desktop) content() fyne.CanvasObject {
 	} else {
 		d.resetSourceChoices()
 	}
-	rulesTitle := widget.NewLabelWithStyle(d.tr("规则", "Rules"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	rulesTitle := widget.NewLabelWithStyle(d.tr("main.rules"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	sidebar := container.NewBorder(container.NewVBox(d.sourceButtons, rulesTitle), nil, nil, nil, d.toolList)
-	d.authorize = widget.NewButton(d.tr("重新授权", "Retry authorization"), nil)
+	d.authorize = widget.NewButton(d.tr("auth.retry"), nil)
 	d.authorize.Hide()
 	controls := container.NewHBox(layout.NewSpacer(), d.authorize, d.stopLoading)
 	right := container.NewBorder(container.NewVBox(d.description, widget.NewSeparator()), controls, nil, nil,
@@ -162,11 +171,12 @@ func setLabel(label *widget.Label, text string) {
 }
 
 func (d *desktop) showSourceButtons(active string) {
+	d.activeSource = active
 	d.sourceButtons.RemoveAll()
 	for _, source := range d.cfg.Sources() {
-		label, icon := d.tr("本地规则目录", "Local rules"), theme.FolderOpenIcon()
+		label, icon := d.tr("main.local_source"), theme.FolderOpenIcon()
 		if strings.Contains(source, "://") {
-			label, icon = d.tr("GitHub 仓库", "GitHub repository"), githubIcon
+			label, icon = d.tr("main.github_source"), githubIcon
 		}
 		button := widget.NewButtonWithIcon(label, icon, func() { d.loadWithToken(source, d.cfg.GitHubToken) })
 		button.Alignment = widget.ButtonAlignLeading
@@ -184,11 +194,11 @@ func (d *desktop) showSourceButtons(active string) {
 
 func (d *desktop) resetSourceChoices() {
 	d.showSourceButtons("")
-	prompt := d.tr("请选择规则文件、目录或 GitHub 仓库。", "Choose a rule file, folder or GitHub repository.")
+	prompt := "main.choose_source"
 	if d.sourceButtons.Visible() {
-		prompt = d.tr("点击左侧来源加载规则。", "Select a source on the left to load its rules.")
+		prompt = "main.choose_configured_source"
 	}
-	setLabel(d.sourceStatus, prompt)
+	d.setSourceMessage(prompt)
 }
 
 func (d *desktop) pickSource(f engine.Field) {
@@ -207,20 +217,20 @@ func (d *desktop) pickSource(f engine.Field) {
 func (d *desktop) openGitHub() {
 	repository := widget.NewEntry()
 	repository.SetText(d.cfg.GitHubRepository)
-	repository.SetPlaceHolder(d.tr("仓库名 或 所有者/仓库名", "Repository or owner/repository"))
+	repository.SetPlaceHolder(d.tr("github.repository_hint"))
 	repository.Validator = func(value string) error {
 		if _, err := engine.GitHubSource(value); err != nil {
-			return fmt.Errorf("%s", d.tr("请输入有效的 GitHub 仓库名或地址", "Enter a valid GitHub repository name or URL"))
+			return fmt.Errorf("%s", d.tr("github.invalid_repository"))
 		}
 		return nil
 	}
 	token := widget.NewPasswordEntry()
 	token.SetText(d.cfg.GitHubToken)
-	token.SetPlaceHolder(d.tr("可选，仅本次使用", "Optional, for this load only"))
-	form := dialog.NewForm(d.tr("打开 GitHub 规则", "Open GitHub rules"), d.tr("打开", "Open"), d.tr("取消", "Cancel"),
+	token.SetPlaceHolder(d.tr("auth.temporary"))
+	form := dialog.NewForm(d.tr("github.open"), d.tr("common.open"), d.tr("common.cancel"),
 		[]*widget.FormItem{
-			widget.NewFormItem(d.tr("仓库", "Repository"), repository),
-			widget.NewFormItem(d.tr("访问令牌", "Access token"), token),
+			widget.NewFormItem(d.tr("github.repository"), repository),
+			widget.NewFormItem(d.tr("auth.token"), token),
 		}, func(ok bool) {
 			if ok {
 				source, err := engine.GitHubSource(repository.Text)
@@ -260,13 +270,16 @@ func (d *desktop) load(source string) {
 func (d *desktop) applyPreferences(p settings.Preferences) error {
 	cfg, err := d.cfg.SavePreferences(p)
 	if err != nil {
-		desktopLog.Logf(logging.Error, "保存设置失败: %s", engine.DiagnosticText(err))
+		desktopLog.Logf(logging.Error, d.tr("log.save_settings"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
 		return err
 	}
 	previous := d.cfg
 	d.cfg = cfg
-	setDesktopLogLevel(cfg.LogLevel)
+	setDesktopLogLevel(cfg.LogLevel, d.interfaceLocale())
 	sources := cfg.Sources()
+	if d.langOverride == "" && cfg.UILocale != d.interfaceLocale() {
+		d.refreshInterfaceLanguage(cfg.UILocale)
+	}
 	if !slices.Equal(sources, previous.Sources()) || (len(sources) > 0 && cfg.GitHubToken != previous.GitHubToken) {
 		if d.cancelSource != nil {
 			d.cancelOperation()
@@ -275,6 +288,23 @@ func (d *desktop) applyPreferences(p settings.Preferences) error {
 		d.resetSourceChoices()
 	}
 	return nil
+}
+
+// 设置入口位于目录页；更换语言只重建控件，保留规则、选中项及正在运行的加载。
+func (d *desktop) refreshInterfaceLanguage(locale string) {
+	selected, active, message := d.selected, d.activeSource, d.sourceMessage
+	d.uiLocale = locale
+	d.window.SetContent(d.content())
+	d.showSourceButtons(active)
+	if selected >= 0 && selected < len(d.rules) {
+		d.toolList.Select(selected)
+		d.selectTool(selected)
+	}
+	if d.cancelSource != nil {
+		d.groups.Hide()
+		d.stopLoading.Show()
+	}
+	d.setSourceMessage(message)
 }
 
 func (d *desktop) loadWithToken(source, token string) {
@@ -293,7 +323,7 @@ func (d *desktop) startLoad(source, token string, prompt, saveToken bool) {
 	d.groups.Hide()
 	d.authorize.Hide()
 	d.stopLoading.Show()
-	setLabel(d.sourceStatus, d.tr("正在读取规则…", "Loading rules…"))
+	d.setSourceMessage("main.loading")
 	access := engine.GitHubAccess{Token: token, Proxy: d.cfg.GitHubProxy, ProxyPrivate: d.cfg.GitHubProxyPrivate}
 	go func() {
 		result := access.LoadSources(ctx, []string{source})
@@ -328,22 +358,22 @@ func (d *desktop) finishLoad(ctx context.Context, source string, result engine.S
 		level = logging.Error
 	}
 	for _, issue := range result.Issues {
-		desktopLog.Logf(level, "加载规则: %s", engine.DiagnosticText(issue))
+		desktopLog.Logf(level, d.tr("cli.sources.loadError"), engine.DiagnosticTextForLocale(issue, d.interfaceLocale()))
 	}
 	if result.Loaded == 0 && len(result.Issues) > 0 {
-		setLabel(d.sourceStatus, d.tr("规则加载失败", "Could not load rules"))
+		d.setSourceMessage("main.load_failed")
 		if d.singleFile {
 			switch {
 			case slices.ContainsFunc(result.Issues, engine.IsGitHubAuthError):
-				setLabel(d.sourceStatus, d.tr("无法访问 GitHub 规则。请检查仓库地址，或使用有读取权限的令牌重新授权。", "Cannot access the GitHub rule. Check the repository address or retry with a token that has read access."))
+				d.setSourceMessage("main.single_auth_failed")
 				d.authorize.OnTapped = func() {
 					d.askAccessToken(func(value string, save bool) { d.startLoad(source, value, false, save) })
 				}
 				d.authorize.Show()
 			case strings.Contains(source, "://"):
-				setLabel(d.sourceStatus, d.tr("无法加载 GitHub 规则。请检查文件地址和网络连接。", "Could not load the GitHub rule. Check the file URL and your network connection."))
+				d.setSourceMessage("main.single_remote_failed")
 			default:
-				setLabel(d.sourceStatus, d.tr("无法加载此规则文件。若文件已移动，请在完整面板的「快捷方式」中更新文件路径。", "Could not load this rule file. If it moved, open Shortcuts in the full panel to update its path."))
+				d.setSourceMessage("main.single_local_failed")
 			}
 		}
 		return
@@ -356,12 +386,12 @@ func (d *desktop) finishLoad(ctx context.Context, source string, result engine.S
 	}
 	if d.singleFile && len(result.Rules) > 1 {
 		d.applyRules(nil)
-		setLabel(d.sourceStatus, d.tr("单窗口需要一个单独的 YAML 规则文件。", "Single-window mode requires one YAML rule file."))
+		d.setSourceMessage("main.single_required")
 		return
 	}
 	d.applyRules(result.Rules)
 	if len(result.Issues) > 0 {
-		setLabel(d.sourceStatus, d.tr("已加载可用规则，部分来源或工具已跳过。", "Available rules loaded. Some sources or tools were skipped."))
+		d.setSourceMessage("main.partial_load")
 	}
 }
 
@@ -385,7 +415,7 @@ func (d *desktop) applyRules(rules []engine.Rule) {
 	d.selected = -1
 	d.groups.RemoveAll()
 	d.description.SetText("")
-	setLabel(d.sourceStatus, d.tr("没有适用于当前系统的工具", "No tools for this platform"))
+	d.setSourceMessage("main.no_tools")
 }
 
 func (d *desktop) selectTool(i int) {
@@ -408,7 +438,7 @@ func (d *desktop) selectTool(i int) {
 	for _, group := range r.FunctionGroups() {
 		name := group.Name
 		if name == "" {
-			name = d.tr("默认组", "Default")
+			name = d.tr("main.default_group")
 		}
 		buttons := container.NewGridWithColumns(2)
 		for _, fn := range group.Functions {
@@ -420,7 +450,7 @@ func (d *desktop) selectTool(i int) {
 		label := widget.NewLabelWithStyle(name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		d.groups.Add(container.NewVBox(label, buttons))
 	}
-	setLabel(d.sourceStatus, "")
+	d.setSourceMessage("")
 }
 
 func (d *desktop) resetProgress() {
@@ -435,14 +465,14 @@ func (d *desktop) cancelOperation() {
 		d.sourceCtx, d.cancelSource = nil, nil
 		d.groups.Show()
 		d.stopLoading.Hide()
-		setLabel(d.sourceStatus, d.tr("已取消加载", "Loading cancelled"))
+		d.setSourceMessage("main.load_cancelled")
 		return
 	}
 	if d.cancel != nil {
 		d.cancel()
 		d.fields.RemoveAll()
 		d.stop.Disable()
-		setLabel(d.status, d.tr("正在取消…", "Cancelling…"))
+		setLabel(d.status, d.tr("main.cancelling"))
 	}
 }
 
@@ -469,10 +499,12 @@ func (d *desktop) run(fn engine.Function, launcher *widget.Button) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	d.showRun(engine.Localized(fn.Title, d.lang), launcher)
-	desktopLog.Logf(logging.Info, "开始功能 %s", fn.ID)
+	desktopLog.Logf(logging.Info, d.tr("cli.run.started"), fn.ID)
 	go func() {
 		runtime := tools.New()
-		runtime.OnDiagnostic = func(level logging.Level, message string) { desktopLog.Logf(level, "功能 %s: %s", fn.ID, message) }
+		runtime.OnDiagnostic = func(level logging.Level, message string) {
+			desktopLog.Logf(level, d.tr("log.function_detail"), fn.ID, message)
+		}
 		runtime.OnDownloadProgress = func(done, total int64) {
 			fyne.Do(func() {
 				if ctx.Err() == nil {
@@ -480,11 +512,11 @@ func (d *desktop) run(fn engine.Function, launcher *widget.Button) {
 				}
 			})
 		}
-		result := engine.Run(ctx, fn, d.lang, &interaction{d}, runtime)
+		result := engine.RunLocalized(ctx, fn, d.lang, d.interfaceLocale(), &interaction{d}, runtime)
 		for _, diagnostic := range result.Diagnostics {
-			desktopLog.Logf(logging.Error, "功能 %s: %s", fn.ID, diagnostic)
+			desktopLog.Logf(logging.Error, d.tr("log.function_detail"), fn.ID, diagnostic)
 		}
-		desktopLog.Logf(logging.Info, "结束功能 %s (%s)", fn.ID, result.Status)
+		desktopLog.Logf(logging.Info, d.tr("cli.run.finished"), fn.ID, result.Status)
 		cancel()
 		fyne.Do(func() {
 			d.cancel = nil
@@ -504,7 +536,7 @@ func (d *desktop) showResult(result engine.RunResult) {
 	d.stop.Hide()
 	d.resetProgress()
 	d.back.Show()
-	setLabel(d.outcome, d.tr(stepStates[result.Status], result.Status))
+	setLabel(d.outcome, d.tr("state."+result.Status))
 	setLabel(d.status, result.Message)
 	d.runScroll.ScrollToTop()
 	d.window.Canvas().Focus(d.back)
@@ -514,10 +546,10 @@ func (d *desktop) setProgress(done, total int64) {
 	d.downloaded.Show()
 	if total < 0 {
 		d.progress.Hide()
-		d.downloaded.SetText(fmt.Sprintf(d.tr("已下载 %s", "Downloaded %s"), byteSize(done)))
+		d.downloaded.SetText(fmt.Sprintf(d.tr("main.downloaded"), byteSize(done)))
 		return
 	}
-	d.downloaded.SetText(fmt.Sprintf(d.tr("已下载 %s / %s", "Downloaded %s / %s"), byteSize(done), byteSize(total)))
+	d.downloaded.SetText(fmt.Sprintf(d.tr("main.download_progress"), byteSize(done), byteSize(total)))
 	fraction := 1.0
 	if total > 0 {
 		fraction = float64(done) / float64(total)
@@ -540,21 +572,14 @@ func byteSize(size int64) string {
 
 type interaction struct{ d *desktop }
 
-var stepStates = map[string]string{
-	"running": "运行中", "success": "已完成", "failed": "失败",
-	"skipped": "已跳过", "rollback": "回滚中", "cancelled": "已取消",
-}
-
 func (ui *interaction) Progress(step, title, status string) {
-	desktopLog.Logf(logging.Debug, "步骤 %s (%s)", step, status)
+	desktopLog.Logf(logging.Debug, ui.d.tr("cli.progress.step"), step, status)
 	fyne.Do(func() {
 		ui.d.resetProgress()
 		if title == "" {
 			title = step
 		}
-		if label, ok := stepStates[status]; ok {
-			status = ui.d.tr(label, status)
-		}
+		status = ui.d.tr("state." + status)
 		if title == ui.d.active.Text {
 			setLabel(ui.d.status, status)
 			return
@@ -588,17 +613,26 @@ func main() {
 	single := flag.Bool("single-window", false, "Show only the functions of one local or GitHub YAML file selected by --rules")
 	locale := flag.String("lang", config.Lang, "Display language, such as zh or en")
 	flag.Parse()
-	setDesktopLogLevel(config.LogLevel)
-	logFile, logErr := openDesktopLog()
-	if logErr != nil {
-		desktopLog.Logf(logging.Error, "打开桌面日志失败: %v", logErr)
-	} else {
-		defer logFile.Close()
-	}
 	a := app.NewWithID("org.scriptpanel.desktop")
 	a.SetIcon(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
 	w := a.NewWindow("ScriptPanel")
-	d := &desktop{window: w, lang: *locale, selected: -1, cfg: config, singleFile: *single}
+	d := &desktop{window: w, lang: *locale, uiLocale: config.UILocale, selected: -1, cfg: config, singleFile: *single}
+	if d.uiLocale == "" {
+		d.uiLocale = i18n.Resolve("")
+	}
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "lang" && *locale != "" {
+			d.langOverride = *locale
+			d.uiLocale = i18n.Resolve(*locale)
+		}
+	})
+	setDesktopLogLevel(config.LogLevel, d.interfaceLocale())
+	logFile, logErr := openDesktopLog()
+	if logErr != nil {
+		desktopLog.Logf(logging.Error, d.tr("log.open_log"), logErr)
+	} else {
+		defer logFile.Close()
+	}
 	w.SetContent(d.content())
 	w.SetCloseIntercept(func() {
 		d.closing = true
@@ -615,8 +649,8 @@ func main() {
 	})
 	w.Resize(fyne.NewSize(880, 620))
 	if configErr != nil {
-		desktopLog.Logf(logging.Error, "读取配置失败: %s", engine.DiagnosticText(configErr))
-		setLabel(d.sourceStatus, d.tr("配置未加载，请选择规则来源。", "Configuration unavailable. Choose a rule source."))
+		desktopLog.Logf(logging.Error, d.tr("log.read_config"), engine.DiagnosticTextForLocale(configErr, d.interfaceLocale()))
+		d.setSourceMessage("main.config_unavailable")
 	}
 	d.openStartupSource(*rules)
 	w.ShowAndRun()
@@ -626,7 +660,7 @@ func (d *desktop) openStartupSource(source string) {
 	if d.singleFile {
 		resolved, ok := engine.ResolveSingleRuleSource(source)
 		if !ok {
-			setLabel(d.sourceStatus, d.tr("--single-window 需要通过 --rules 指定一个 YAML 文件。", "--single-window requires one YAML file selected with --rules."))
+			d.setSourceMessage("main.single_argument")
 			return
 		}
 		source = resolved

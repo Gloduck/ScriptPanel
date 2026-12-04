@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/i18n"
 	"scriptpanel/internal/logging"
 	"scriptpanel/internal/settings"
 )
@@ -31,7 +32,7 @@ func help(action string) {
   --config FILE   Read a JSON config. May appear before or after the command.
   --rules SOURCE  Use a YAML file, a directory, a GitHub repository name,
                   owner/repository, or a GitHub URL.
-  --lang LANG     Override the configured language, e.g. zh or en.
+  --lang LANG     Override the interface and rule languages for this command.
   --log-level LVL Set the log threshold (%s). Default: %s.
   -h, --help      Show this help.
 `, strings.Join(levels, ", "), levels[logging.Info])
@@ -47,6 +48,7 @@ Run options:
 	fmt.Println(`
 Paths on the command line are relative to the current working directory.
 Use ruleDirectory for local rules and githubRepository for GitHub in a config.
+Set uiLanguage for the interface and lang for rule text.
 Relative ruleDirectory paths are resolved from that config's directory.
 ScriptPanel first looks for scriptpanel.json beside the executable (beside the
 .app bundle on macOS). Only if it is missing does ScriptPanel check the user
@@ -93,7 +95,8 @@ func parseOptions(args []string) (cliOptions, error) {
 		return opts, flag.ErrHelp
 	}
 	if opts.action != "run" && opts.action != "list" {
-		return opts, fmt.Errorf("unknown command %q (see scriptpanel --help)", opts.action)
+		cfg, _ := settings.LoadFrom(configPath)
+		return opts, fmt.Errorf(i18n.Text(cfg.UILocale, "cli.options.unknownCommand"), opts.action)
 	}
 	fs := optionSet(opts.action, &configPath, &logLevel)
 	rules := fs.String("rules", "", "Rule source")
@@ -107,37 +110,38 @@ func parseOptions(args []string) (cliOptions, error) {
 	if err := fs.Parse(root.Args()[1:]); err != nil {
 		return opts, err
 	}
-	if fs.NArg() != 0 {
-		return opts, fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	if opts.action == "run" && (opts.toolID == "" || opts.functionID == "") {
-		return opts, errors.New("run requires --tool ID and --function ID")
-	}
 	cfg, err := settings.LoadFrom(configPath)
 	if err != nil {
 		return opts, err
 	}
 	opts.Config = cfg
-	if logLevel != nil {
-		opts.LogLevel, err = logging.NormalizeLevel(*logLevel)
-		if err != nil {
-			return opts, err
-		}
-	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "rules":
 			opts.rules = rules
 		case "lang":
 			opts.Lang = *lang
+			opts.UILocale = i18n.Resolve(*lang)
 		}
 	})
+	if logLevel != nil {
+		opts.LogLevel, err = logging.NormalizeLevel(*logLevel)
+		if err != nil {
+			return opts, fmt.Errorf(i18n.Text(opts.UILocale, "cli.options.invalidLogLevel"), strings.Join(logging.Names(), ", "))
+		}
+	}
+	if fs.NArg() != 0 {
+		return opts, fmt.Errorf(i18n.Text(opts.UILocale, "cli.options.unexpectedArgument"), fs.Arg(0))
+	}
+	if opts.action == "run" && (opts.toolID == "" || opts.functionID == "") {
+		return opts, errors.New(i18n.Text(opts.UILocale, "cli.options.missingFunction"))
+	}
 	return opts, nil
 }
 
-func printPreview(f engine.Function, templates map[string]*engine.Template, lang string) {
-	ui := terminal{lang: lang}
-	fmt.Printf("[%s] %s\n", ui.label("预览", "Preview"), engine.Localized(f.Title, lang))
+func printPreview(f engine.Function, templates map[string]*engine.Template, lang, uiLocale string) {
+	ui := terminal{lang: uiLocale}
+	fmt.Printf("[%s] %s\n", ui.label("cli.preview.heading"), engine.Localized(f.Title, lang))
 	// 模板引用及循环已在加载规则时校验。每个调用点都有独立的步骤路径。
 	var printSteps func(steps []engine.Step, prefix, indent string)
 	printSteps = func(steps []engine.Step, prefix, indent string) {
@@ -157,10 +161,10 @@ func printPreview(f engine.Function, templates map[string]*engine.Template, lang
 				if expr, ok := condition.(map[string]any); ok {
 					condition = expr["expr"]
 				}
-				fmt.Printf("  [%s %v]", ui.label("条件", "when"), condition)
+				fmt.Printf("  [%s %v]", ui.label("cli.preview.condition"), condition)
 			}
 			if s.RollbackFor != "" {
-				fmt.Printf("  [%s %s / %s]", ui.label("回滚", "rollback"), prefix+s.RollbackFor, strings.Join(s.RollbackStatuses, ", "))
+				fmt.Printf("  [%s %s / %s]", ui.label("cli.preview.rollback"), prefix+s.RollbackFor, strings.Join(s.RollbackStatuses, ", "))
 			}
 			fmt.Println()
 			if s.Action == "call" {

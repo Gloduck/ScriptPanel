@@ -57,7 +57,7 @@ func (access GitHubAccess) LoadSource(ctx context.Context, source string) ([]Rul
 		return loadRules(ctx, LocalFileSystem{ctx: ctx}, source)
 	}
 	if _, err := parseRepoURL(source); err != nil {
-		return nil, WithDiagnostic(err, "GitHub 规则来源无效")
+		return nil, &diagnosticError{cause: err, key: "sources.github.invalid"}
 	}
 	proxy, err := NormalizeGitHubProxy(access.Proxy)
 	if err != nil {
@@ -74,15 +74,15 @@ func (access GitHubAccess) LoadSource(ctx context.Context, source string) ([]Rul
 		return rules, nil
 	}
 	// 错误可能带有匿名请求的响应正文、YAML 内容或远程文件名。
-	summary := "GitHub 规则加载失败"
+	diagnostic := &diagnosticError{key: "sources.github.loadFailed"}
 	var status *githubStatus
 	switch {
 	case errors.As(err, &status):
-		summary = fmt.Sprintf("GitHub HTTP %d", status.code)
+		diagnostic.key, diagnostic.args = "sources.github.httpStatus", []any{status.code}
 	case errors.Is(err, context.DeadlineExceeded):
-		summary = "GitHub 请求超时"
+		diagnostic.key = "sources.github.timeout"
 	case errors.Is(err, context.Canceled):
-		summary = "GitHub 请求已取消"
+		diagnostic.key = "sources.github.cancelled"
 	}
 	if token != "" && strings.Contains(err.Error(), token) {
 		message := strings.ReplaceAll(err.Error(), token, "[已隐藏]")
@@ -92,7 +92,8 @@ func (access GitHubAccess) LoadSource(ctx context.Context, source string) ([]Rul
 			err = errors.New(message)
 		}
 	}
-	return nil, WithDiagnostic(err, summary)
+	diagnostic.cause = err
+	return nil, diagnostic
 }
 
 func gitHubToken(explicit string) string {

@@ -88,7 +88,7 @@ func (d *desktop) fileEditor(f engine.Field) editor {
 	}
 	var choose *widget.Button
 	var update func()
-	choose = widget.NewButtonWithIcon(d.tr("浏览…", "Browse…"), theme.FolderOpenIcon(), func() {
+	choose = widget.NewButtonWithIcon(d.tr("common.browse"), theme.FolderOpenIcon(), func() {
 		d.window.Canvas().Focus(choose)
 		d.pickPaths(f, selected, func(paths []string) { selected = paths; update() })
 	})
@@ -96,9 +96,9 @@ func (d *desktop) fileEditor(f engine.Field) editor {
 	clear.Importance = widget.LowImportance
 	update = func() {
 		if len(selected) == 0 {
-			empty := d.tr("未选择文件", "No file selected")
+			empty := d.tr("picker.no_file")
 			if f.Mode == "directory" {
-				empty = d.tr("未选择目录", "No folder selected")
+				empty = d.tr("picker.no_folder")
 			}
 			title.SetText(empty)
 			detail.Hide()
@@ -112,7 +112,7 @@ func (d *desktop) fileEditor(f engine.Field) editor {
 			detail.SetText(filepath.Dir(selected[0]))
 			return
 		}
-		title.SetText(fmt.Sprintf(d.tr("已选 %d 项", "%d selected"), len(selected)))
+		title.SetText(fmt.Sprintf(d.tr("picker.selection_count"), len(selected)))
 		names := make([]string, 0, min(3, len(selected)))
 		for _, s := range selected[:min(3, len(selected))] {
 			names = append(names, filepath.Base(s))
@@ -229,12 +229,12 @@ func (p *pathPicker) show(previous fyne.Focusable) {
 	p.folderIcon = theme.NewPrimaryThemedResource(theme.FolderIcon())
 	p.checkIcon = theme.NewPrimaryThemedResource(theme.ConfirmIcon())
 	p.path = widget.NewEntry()
-	p.path.SetPlaceHolder(d.tr("输入路径", "Enter a path"))
+	p.path.SetPlaceHolder(d.tr("picker.path_hint"))
 	p.path.OnSubmitted = p.openPath
 	p.up = widget.NewButtonWithIcon("", theme.MoveUpIcon(), func() { p.openPath(filepath.Dir(p.location)) })
 	p.up.Importance = widget.LowImportance
 	var places *widget.Button
-	places = widget.NewButtonWithIcon(d.tr("位置", "Places"), theme.MenuDropDownIcon(), func() { p.showPlaces(places) })
+	places = widget.NewButtonWithIcon(d.tr("picker.places"), theme.MenuDropDownIcon(), func() { p.showPlaces(places) })
 	places.Importance = widget.LowImportance
 	goPath := widget.NewButtonWithIcon("", theme.NavigateNextIcon(), func() { p.openPath(p.path.Text) })
 	goPath.Importance = widget.LowImportance
@@ -248,7 +248,7 @@ func (p *pathPicker) show(previous fyne.Focusable) {
 			p.chooseCurrent.Importance = widget.LowImportance
 			actions.Add(p.chooseCurrent)
 		}
-		add := widget.NewButtonWithIcon(d.tr("新建目录", "New folder"), theme.FolderNewIcon(), p.newFolder)
+		add := widget.NewButtonWithIcon(d.tr("picker.new_folder"), theme.FolderNewIcon(), p.newFolder)
 		add.Importance = widget.LowImportance
 		actions.Add(add)
 	}
@@ -263,7 +263,7 @@ func (p *pathPicker) show(previous fyne.Focusable) {
 				extensions = fmt.Sprintf("%s +%d", p.f.Extensions[0], len(p.f.Extensions)-1)
 			}
 			if !fits(extensions) {
-				extensions = fmt.Sprintf(d.tr("%d 种后缀", "%d file types"), len(p.f.Extensions))
+				extensions = fmt.Sprintf(d.tr("picker.extension_count"), len(p.f.Extensions))
 			}
 		}
 		filter := secondaryLabel(extensions)
@@ -299,18 +299,18 @@ func (p *pathPicker) show(previous fyne.Focusable) {
 	p.summary = secondaryLabel("")
 	p.review = widget.NewButtonWithIcon("", theme.ListIcon(), func() { p.reviewing = !p.reviewing; p.refresh() })
 	p.review.Importance = widget.LowImportance
-	selectText := d.tr("选择文件", "Select file")
+	selectText := d.tr("picker.select_file")
 	if p.f.Mode == "directory" {
-		selectText = d.tr("选择此目录", "Select this folder")
+		selectText = d.tr("picker.select_folder")
 		if p.f.Multiple {
-			selectText = d.tr("选择目录", "Select folders")
+			selectText = d.tr("picker.select_folders")
 		}
 	} else if p.f.Multiple {
-		selectText = d.tr("选择文件", "Select files")
+		selectText = d.tr("picker.select_files")
 	}
 	p.primary = widget.NewButton(selectText, p.confirm)
 	p.primary.Importance = widget.HighImportance
-	cancel := widget.NewButton(d.tr("取消", "Cancel"), func() { p.window.Hide() })
+	cancel := widget.NewButton(d.tr("common.cancel"), func() { p.window.Hide() })
 	footer := container.NewVBox(widget.NewSeparator(), p.status)
 	if p.f.Multiple {
 		if d.window.Canvas().Size().Width < 440 {
@@ -382,13 +382,13 @@ func (p *pathPicker) openPath(text string) {
 	path := filepath.Clean(text)
 	info, err := os.Stat(path)
 	if err != nil {
-		desktopLog.Logf(logging.Warn, "访问所选路径失败: %s", engine.DiagnosticText(err))
-		p.problem(p.d.tr("无法访问该路径，请检查地址。", "Cannot access this path. Check the address."))
+		desktopLog.Logf(logging.Warn, p.d.tr("log.access_path"), engine.DiagnosticTextForLocale(err, p.d.interfaceLocale()))
+		p.problem(p.d.tr("picker.path_inaccessible"))
 		return
 	}
 	if !info.IsDir() {
 		if !info.Mode().IsRegular() || !fileAllowed(p.f, filepath.Base(path)) {
-			p.problem(p.d.tr("该文件不符合字段要求", "This file does not match the field"))
+			p.problem(p.d.tr("picker.file_mismatch"))
 			return
 		}
 		p.openPath(filepath.Dir(path))
@@ -399,8 +399,8 @@ func (p *pathPicker) openPath(text string) {
 	}
 	entries, err := directoryEntries(path, p.f)
 	if err != nil {
-		desktopLog.Logf(logging.Warn, "读取目录失败: %s", engine.DiagnosticText(err))
-		p.problem(p.d.tr("无法读取该目录。", "Cannot read this folder."))
+		desktopLog.Logf(logging.Warn, p.d.tr("log.read_folder"), engine.DiagnosticTextForLocale(err, p.d.interfaceLocale()))
+		p.problem(p.d.tr("picker.folder_unreadable"))
 		return
 	}
 	p.location, p.entries, p.reviewing = path, entries, false
@@ -418,13 +418,13 @@ func (p *pathPicker) refresh() {
 		p.tools.Hide()
 		p.files.Hide()
 		p.choices.Show()
-		p.empty.SetText(d.tr("尚未选择项目", "Nothing selected"))
+		p.empty.SetText(d.tr("picker.nothing_selected"))
 		if len(p.selected) > 0 {
 			p.empty.Hide()
 		} else {
 			p.empty.Show()
 		}
-		p.review.SetText(d.tr("返回浏览", "Back to files"))
+		p.review.SetText(d.tr("picker.back"))
 		p.review.SetIcon(theme.NavigateBackIcon())
 	} else {
 		p.tools.Show()
@@ -440,16 +440,16 @@ func (p *pathPicker) refresh() {
 		if len(p.entries) > 0 {
 			p.empty.Hide()
 		} else {
-			p.empty.SetText(d.tr("此目录没有可选项目", "No matching items here"))
+			p.empty.SetText(d.tr("picker.no_matches"))
 			p.empty.Show()
 		}
-		p.review.SetText(fmt.Sprintf(d.tr("已选 · %d", "Selected · %d"), len(p.selected)))
+		p.review.SetText(fmt.Sprintf(d.tr("picker.review_count"), len(p.selected)))
 		p.review.SetIcon(theme.ListIcon())
 		if p.chooseCurrent != nil {
 			if p.selectedIndex(p.location) < 0 {
-				p.chooseCurrent.SetText(d.tr("选此目录", "Add this folder"))
+				p.chooseCurrent.SetText(d.tr("picker.add_folder"))
 			} else {
-				p.chooseCurrent.SetText(d.tr("移除此目录", "Remove this folder"))
+				p.chooseCurrent.SetText(d.tr("picker.remove_folder"))
 			}
 		}
 	}
@@ -464,7 +464,7 @@ func (p *pathPicker) refresh() {
 		case len(chosen) > 0:
 			p.summary.SetText(filepath.Base(chosen[0]))
 		default:
-			p.summary.SetText(d.tr("未选择文件", "No file selected"))
+			p.summary.SetText(d.tr("picker.no_file"))
 		}
 	}
 }
@@ -502,13 +502,13 @@ func (p *pathPicker) showPlaces(anchor fyne.CanvasObject) {
 	d := p.d
 	home, _ := os.UserHomeDir()
 	wd, _ := os.Getwd()
-	add(d.tr("主目录", "Home"), home, theme.HomeIcon())
+	add(d.tr("picker.home"), home, theme.HomeIcon())
 	if home != "" {
-		add(d.tr("桌面", "Desktop"), filepath.Join(home, "Desktop"), theme.DesktopIcon())
-		add(d.tr("下载", "Downloads"), filepath.Join(home, "Downloads"), theme.DownloadIcon())
-		add(d.tr("文档", "Documents"), filepath.Join(home, "Documents"), theme.DocumentIcon())
+		add(d.tr("picker.desktop"), filepath.Join(home, "Desktop"), theme.DesktopIcon())
+		add(d.tr("picker.downloads"), filepath.Join(home, "Downloads"), theme.DownloadIcon())
+		add(d.tr("picker.documents"), filepath.Join(home, "Documents"), theme.DocumentIcon())
 	}
-	add(d.tr("工作目录", "Working directory"), wd, theme.FolderOpenIcon())
+	add(d.tr("picker.working_dir"), wd, theme.FolderOpenIcon())
 	root := filepath.VolumeName(p.location) + string(os.PathSeparator)
 	add(root, root, theme.StorageIcon())
 	p.placesMenu = widget.NewPopUpMenu(fyne.NewMenu("", items...), d.window.Canvas())
@@ -519,18 +519,18 @@ func (p *pathPicker) newFolder() {
 	name := widget.NewEntry()
 	name.Validator = func(s string) error {
 		if strings.TrimSpace(s) == "" || s == "." || s == ".." || filepath.Base(s) != s || filepath.VolumeName(s) != "" {
-			return fmt.Errorf("%s", d.tr("请输入单个目录名", "Enter a folder name"))
+			return fmt.Errorf("%s", d.tr("picker.enter_name"))
 		}
 		return nil
 	}
-	prompt := dialog.NewForm(d.tr("新建目录", "New folder"), d.tr("创建", "Create"), d.tr("取消", "Cancel"), []*widget.FormItem{widget.NewFormItem(d.tr("名称", "Name"), name)}, func(ok bool) {
+	prompt := dialog.NewForm(d.tr("picker.new_folder"), d.tr("common.create"), d.tr("common.cancel"), []*widget.FormItem{widget.NewFormItem(d.tr("common.name"), name)}, func(ok bool) {
 		if !ok {
 			return
 		}
 		path := filepath.Join(p.location, name.Text)
 		if err := os.Mkdir(path, 0755); err != nil {
-			desktopLog.Logf(logging.Error, "创建目录失败: %s", engine.DiagnosticText(err))
-			p.problem(d.tr("无法创建目录，请检查名称和权限。", "Cannot create the folder. Check its name and permissions."))
+			desktopLog.Logf(logging.Error, d.tr("log.create_folder"), engine.DiagnosticTextForLocale(err, p.d.interfaceLocale()))
+			p.problem(d.tr("picker.create_failed"))
 			return
 		}
 		p.openPath(path)

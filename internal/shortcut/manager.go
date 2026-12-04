@@ -172,7 +172,7 @@ func (m *Manager) Lookup(id string) (Entry, error) {
 func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 	e.Name = strings.TrimSpace(e.Name)
 	if e.Name == "" || !filepath.IsLocal(e.Name) || e.Name == "." || strings.ContainsAny(e.Name, "/\\") || strings.IndexFunc(e.Name, unicode.IsControl) >= 0 {
-		return Entry{}, errors.New("请输入有效的快捷方式名称")
+		return Entry{}, shortcutMessage("shortcut.name_invalid")
 	}
 	if e.Kind == "" {
 		e.Kind = Main
@@ -188,13 +188,13 @@ func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 			return Entry{}, err
 		}
 		if old.Kind != e.Kind {
-			return Entry{}, errors.New("不能更改已有快捷方式的类型，请新建另一条快捷方式")
+			return Entry{}, shortcutMessage("shortcut.type_changed")
 		}
 	}
 	switch e.Kind {
 	case Main:
 		if e.Source != "" || e.RuleID != "" {
-			return Entry{}, errors.New("主程序入口不能指定规则")
+			return Entry{}, shortcutMessage("shortcut.main_has_rule")
 		}
 	case Rule:
 		// 仅改名称、图标或位置时，保留手工入口的相对路径、仓库简写及原始参数。
@@ -202,15 +202,15 @@ func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 			break
 		}
 		if e.Source == "" || strings.IndexFunc(e.Source, unicode.IsControl) >= 0 {
-			return Entry{}, errors.New("请选择规则文件")
+			return Entry{}, shortcutMessage("shortcut.rule_required")
 		}
 		if !filepath.IsAbs(e.Source) {
 			if _, err := engine.GitHubSource(e.Source); err != nil || !strings.HasPrefix(e.Source, "https://") {
-				return Entry{}, errors.New("需要本地规则的绝对路径或 GitHub HTTPS 地址")
+				return Entry{}, shortcutMessage("shortcut.rule_source_required")
 			}
 		}
 	default:
-		return Entry{}, errors.New("快捷方式类型无效")
+		return Entry{}, shortcutMessage("shortcut.type_invalid")
 	}
 	dir := m.ApplicationsDir
 	switch e.Location {
@@ -218,10 +218,10 @@ func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 		dir = m.DesktopDir
 	case Applications:
 	default:
-		return Entry{}, errors.New("快捷方式位置无效")
+		return Entry{}, shortcutMessage("shortcut.location_invalid")
 	}
 	if dir == "" {
-		return Entry{}, errors.New("当前系统未启用该位置")
+		return Entry{}, shortcutMessage("shortcut.location_disabled")
 	}
 	dst := filepath.Join(dir, e.Name+nativeSuffix())
 	if e.ID != "" {
@@ -234,7 +234,7 @@ func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 		return Entry{}, err
 	}
 	if _, err := os.Lstat(dst); err == nil && (old.ID == "" || !equalPath(dst, old.Path)) {
-		return Entry{}, fmt.Errorf("已有同名入口：%s", dst)
+		return Entry{}, shortcutMessage("shortcut.name_exists", dst)
 	} else if err != nil && !os.IsNotExist(err) {
 		return Entry{}, err
 	}
@@ -258,7 +258,7 @@ func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 		}
 		link.Icon, err = m.cacheIcon(ext, data)
 		if err != nil {
-			return Entry{}, fmt.Errorf("无法写入软件旁的图标缓存 %s：%w", m.DataDir, err)
+			return Entry{}, shortcutMessage("shortcut.icon_cache_failed", m.DataDir, err)
 		}
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(dst), ".scriptpanel-shortcut-")
@@ -287,7 +287,7 @@ func (m *Manager) Save(e Entry, iconPNG []byte) (Entry, error) {
 		if backup != "" {
 			if restore := publishNative(backup, dst, e.Location == Desktop); restore != nil {
 				keepBackup = true
-				return Entry{}, fmt.Errorf("未能还原快捷方式，原件保存在 %s：%w", backup, errors.Join(err, restore))
+				return Entry{}, shortcutMessage("shortcut.restore_failed", backup, errors.Join(err, restore))
 			}
 		}
 		return Entry{}, err

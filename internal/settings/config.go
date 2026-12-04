@@ -12,12 +12,14 @@ import (
 	"syscall"
 
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/i18n"
 )
 
 type Config struct {
 	Preferences
-	Lang    string `json:"lang"`
-	sidecar string
+	Lang     string `json:"lang"`
+	UILocale string `json:"-"`
+	sidecar  string
 }
 
 const configName = "scriptpanel.json"
@@ -124,14 +126,24 @@ func readConfigFile(path string) (configFile, error) {
 }
 
 func parseConfigFile(path string, data []byte) (configFile, error) {
-	var values *Config
+	var values *struct {
+		Config
+		UILanguage *string `json:"uiLanguage"`
+	}
 	if err := json.Unmarshal(data, &values); err != nil {
 		return configFile{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if values == nil {
 		return configFile{}, fmt.Errorf("%s: 配置需要 JSON 对象", path)
 	}
-	return configFile{path: path, data: data, values: *values}, nil
+	cfg := values.Config
+	if values.UILanguage != nil {
+		cfg.UILanguage = *values.UILanguage
+	} else if cfg.Lang != "" {
+		// 旧配置的 lang 曾控制两个界面。显式空 uiLanguage 则始终跟随系统。
+		cfg.UILanguage = i18n.Resolve(cfg.Lang)
+	}
+	return configFile{path: path, data: data, values: cfg}, nil
 }
 
 func (file configFile) effective(sidecar string) (Config, error) {
@@ -149,6 +161,7 @@ func (file configFile) effective(sidecar string) (Config, error) {
 	if cfg.Lang == "" {
 		cfg.Lang = "zh"
 	}
+	cfg.UILocale = i18n.Resolve(cfg.UILanguage)
 	return cfg, nil
 }
 
@@ -169,21 +182,11 @@ func (cfg Config) Sources() []string {
 
 func PrivilegeLabel(lang string) string {
 	elevated, err := IsProcessElevated()
-	zh := strings.HasPrefix(strings.ToLower(lang), "zh")
 	if err != nil {
-		if zh {
-			return "当前权限：未知"
-		}
-		return "Privilege: unknown"
+		return i18n.Text(lang, "privilege.unknown")
 	}
 	if elevated {
-		if zh {
-			return "当前权限：管理员"
-		}
-		return "Privilege: administrator"
+		return i18n.Text(lang, "privilege.admin")
 	}
-	if zh {
-		return "当前权限：普通用户"
-	}
-	return "Privilege: standard user"
+	return i18n.Text(lang, "privilege.standard")
 }

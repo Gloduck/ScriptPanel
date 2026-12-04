@@ -136,7 +136,7 @@ foreach ($path in $data) {
 `
 	out, err := runLinkScript(read, paths)
 	if err != nil {
-		return nil, fmt.Errorf("读取 Windows 快捷方式: %w", err)
+		return nil, shortcutMessage("shortcut.read_link", err)
 	}
 	// 每个成功读取的入口输出一个 JSON 对象，不依赖 PowerShell 的单元素数组行为。
 	dec := json.NewDecoder(bytes.NewReader(out))
@@ -147,7 +147,7 @@ foreach ($path in $data) {
 			if err == io.EOF {
 				break
 			}
-			return nil, fmt.Errorf("读取 Windows 快捷方式清单: %w", err)
+			return nil, shortcutMessage("shortcut.read_manifest", err)
 		}
 		// Windows 对命令行首项有特殊规则。加一个程序名再分解真实参数。
 		args, err := windows.DecomposeCommandLine("program " + item.Arguments)

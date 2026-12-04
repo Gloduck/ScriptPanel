@@ -824,3 +824,53 @@ func TestTextAndNumericConversionWorkflow(t *testing.T) {
 		t.Fatal(log)
 	}
 }
+
+func TestCLIUsesCustomRuleLocaleWithEnglishInterface(t *testing.T) {
+	f := setup(t)
+	f.write("locale.yaml", `id: localized
+title: {ja: 日本語, zh: 简体中文, en: English}
+functions:
+  - id: inspect
+    title: {ja-JP: 地域項目, ja: 基本項目, en: English function}
+    steps: []
+`)
+	cfg := f.write("config.json", `{"lang":"zh","ruleDirectory":"locale.yaml"}`)
+	cmd := exec.Command(cli, "list", "--config", cfg, "--lang", "ja_JP.UTF-8")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "localized  日本語") || !strings.Contains(string(out), "inspect  地域項目") || !strings.Contains(string(out), "Privilege:") {
+		t.Fatalf("自定义 YAML 语言与软件语言回退 %s，%v", out, err)
+	}
+}
+
+func TestCLIUILanguageDoesNotChangeRuleText(t *testing.T) {
+	f := setup(t)
+	f.write("rule.yaml", `id: sample
+title: {en: User rule, zh: 用户规则}
+functions:
+  - id: inspect
+    steps:
+      - id: form
+        fields:
+          - {key: sampleField, type: input, required: true}
+      - id: done
+        finish: {result: success, message: {en: Author result, zh: 作者结果}}
+`)
+	for _, tc := range []struct{ ui, rule, title, group, invalid, result string }{
+		{"zh", "en", "User rule", "默认组", "必填", "Author result"},
+		{"en", "zh", "用户规则", "Default", "required", "作者结果"},
+	} {
+		t.Run(tc.ui, func(t *testing.T) {
+			cfg := f.write("ui.json", fmt.Sprintf(`{"lang":%q,"uiLanguage":%q,"ruleDirectory":"rule.yaml"}`, tc.rule, tc.ui))
+			out, err := exec.Command(cli, "list", "--config", cfg).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "sample  "+tc.title) || !strings.Contains(string(out), tc.group) {
+				t.Fatalf("界面与规则语言没有分别生效 %s，%v", out, err)
+			}
+			cmd := exec.Command(cli, "run", "--config", cfg, "--tool", "sample", "--function", "inspect")
+			cmd.Stdin = strings.NewReader("\nvalid\n")
+			out, err = cmd.CombinedOutput()
+			if err != nil || !strings.Contains(strings.ToLower(string(out)), tc.invalid) || !strings.Contains(string(out), "sampleField") || !strings.Contains(string(out), tc.result) {
+				t.Fatalf("字段校验未按软件语言报告 %s，%v", out, err)
+			}
+		})
+	}
+}

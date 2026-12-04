@@ -25,11 +25,11 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 	name.SetText(original.Name)
 	source := widget.NewEntry()
 	source.SetText(original.Source)
-	source.SetPlaceHolder(d.tr("本地 YAML 路径或 GitHub 文件链接", "Local YAML path or GitHub file URL"))
+	source.SetPlaceHolder(d.tr("shortcut.source_hint"))
 	icon := widget.NewMultiLineEntry()
 	icon.SetMinRowsVisible(2)
 	icon.Wrapping = fyne.TextWrapBreak
-	icon.SetPlaceHolder(d.tr("SVG 或 ICO 的 HTTPS 地址，或直接粘贴 SVG", "HTTPS URL for an SVG or ICO, or paste SVG markup"))
+	icon.SetPlaceHolder(d.tr("shortcut.icon_hint"))
 	nameLabel := func(rule engine.Rule) string {
 		label := engine.Localized(rule.Title, d.lang)
 		if label == "" {
@@ -45,7 +45,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 			labels = append(labels, fmt.Sprintf("%s (%s)", nameLabel(rule), rule.ID))
 		}
 	}
-	mainLabel := d.tr("ScriptPanel 主程序", "ScriptPanel application")
+	mainLabel := d.tr("shortcut.application")
 	options := labels
 	if !editing {
 		options = append([]string{mainLabel}, labels...)
@@ -63,7 +63,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 			}
 		}
 	})
-	target.PlaceHolder = d.tr("选择已打开的规则", "Choose an open rule")
+	target.PlaceHolder = d.tr("shortcut.choose_rule")
 	if editing {
 		if i := slices.IndexFunc(rules, func(r engine.Rule) bool { return r.Source == original.Source }); i >= 0 {
 			target.SetSelected(labels[i])
@@ -77,7 +77,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 	} else {
 		target.SetSelected(mainLabel)
 	}
-	locations := []string{d.tr("应用程序菜单", "Applications menu"), d.tr("桌面", "Desktop")}
+	locations := []string{d.tr("shortcut.application_menu"), d.tr("picker.desktop")}
 	location := widget.NewSelect(locations, nil)
 	if original.Location == shortcut.Desktop {
 		location.SetSelectedIndex(1)
@@ -85,7 +85,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		location.SetSelectedIndex(0)
 	}
 	browse := func(entry *widget.Entry, title string, ext []string) *widget.Button {
-		return widget.NewButtonWithIcon(d.tr("浏览…", "Browse…"), theme.FolderOpenIcon(), func() {
+		return widget.NewButtonWithIcon(d.tr("common.browse"), theme.FolderOpenIcon(), func() {
 			d.pickPathsFrom(engine.Field{Title: title, Kind: "file", Mode: "file", Extensions: ext, Required: true},
 				nil, entry.Text, func(paths []string) {
 					if len(paths) == 1 {
@@ -95,19 +95,19 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		})
 	}
 	form := widget.NewForm()
-	targetLabel := d.tr("启动目标", "Launch target")
+	targetLabel := d.tr("shortcut.target")
 	if !editing {
 		form.Append(targetLabel, target)
 	} else if original.Kind == shortcut.Main {
 		form.Append(targetLabel, widget.NewLabel(mainLabel))
 	} else {
 		if len(rules) > 0 {
-			form.Append(d.tr("已打开的规则", "Open rule"), target)
+			form.Append(d.tr("shortcut.open_rule"), target)
 		}
-		form.Append(d.tr("规则来源", "Rule source"), container.NewBorder(nil, nil, nil,
-			browse(source, d.tr("选择规则文件", "Select rule file"), []string{".yaml", ".yml"}), source))
+		form.Append(d.tr("shortcut.source"), container.NewBorder(nil, nil, nil,
+			browse(source, d.tr("shortcut.choose_file"), []string{".yaml", ".yml"}), source))
 	}
-	form.Append(d.tr("名称", "Name"), name)
+	form.Append(d.tr("common.name"), name)
 	ctx, cancel := context.WithCancel(context.Background())
 	preview := canvas.NewImageFromResource(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
 	preview.FillMode = canvas.ImageFillContain
@@ -115,7 +115,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 	previewNote := widget.NewLabel("")
 	previewNote.Wrapping = fyne.TextWrapWord
 	previewNote.Hide()
-	systemIcon := widget.NewCheck(d.tr("使用系统默认图标", "Use the system default icon"), nil)
+	systemIcon := widget.NewCheck(d.tr("shortcut.system_icon"), nil)
 	var previewed shortcutIconChoice
 	var stopPreview context.CancelFunc
 	refreshIcon := func() {
@@ -131,13 +131,13 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		spec := strings.TrimSpace(icon.Text)
 		if spec == "" {
 			if editing && original.Source == source.Text {
-				setLabel(previewNote, d.tr("保留现有快捷方式图标", "Keep the existing shortcut icon"))
+				setLabel(previewNote, d.tr("shortcut.keep_icon"))
 				return
 			}
 			if i := slices.IndexFunc(rules, func(r engine.Rule) bool { return r.Source == source.Text }); i >= 0 {
 				spec = rules[i].Icon
 			} else if editing {
-				setLabel(previewNote, d.tr("读取新规则后使用其默认图标", "The replacement rule supplies the default icon"))
+				setLabel(previewNote, d.tr("shortcut.replacement_icon"))
 				return
 			}
 		}
@@ -154,7 +154,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		}
 		var loadCtx context.Context
 		loadCtx, stopPreview = context.WithCancel(ctx)
-		setLabel(previewNote, d.tr("正在读取图标…", "Loading icon…"))
+		setLabel(previewNote, d.tr("shortcut.loading_icon"))
 		time.AfterFunc(350*time.Millisecond, func() {
 			if loadCtx.Err() != nil {
 				return
@@ -167,7 +167,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 				if err != nil {
 					previewed = shortcutIconChoice{spec: spec, png: applicationIcon, fallback: true}
 					setImage(applicationIcon)
-					setLabel(previewNote, d.tr("无法读取图标，将使用 ScriptPanel 图标。", "Icon unavailable. The ScriptPanel icon will be used."))
+					setLabel(previewNote, d.tr("shortcut.icon_unavailable"))
 					return
 				}
 				previewed = shortcutIconChoice{spec: spec, png: data}
@@ -194,19 +194,19 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 	refreshIcon()
 	iconControls := container.NewVBox(icon, previewNote)
 	iconControls.Add(systemIcon)
-	form.Append(d.tr("图标", "Icon"), container.NewBorder(nil, nil, preview, nil, iconControls))
-	form.Append(d.tr("位置", "Location"), location)
+	form.Append(d.tr("shortcut.icon"), container.NewBorder(nil, nil, preview, nil, iconControls))
+	form.Append(d.tr("shortcut.location"), location)
 	status := widget.NewLabel("")
 	status.Wrapping = fyne.TextWrapWord
 	status.Hide()
-	title := d.tr("添加快捷方式", "Add shortcut")
+	title := d.tr("shortcut.add")
 	if editing {
-		title = d.tr("编辑快捷方式", "Edit shortcut")
+		title = d.tr("shortcut.edit")
 	}
 	panel := dialog.NewCustomWithoutButtons(title, container.NewVScroll(container.NewVBox(form, status)), d.window)
 	panel.SetOnClosed(cancel)
-	closeButton := widget.NewButton(d.tr("取消", "Cancel"), panel.Hide)
-	save := widget.NewButton(d.tr("保存", "Save"), nil)
+	closeButton := widget.NewButton(d.tr("common.cancel"), panel.Hide)
+	save := widget.NewButton(d.tr("common.save"), nil)
 	save.Importance = widget.HighImportance
 	var submit func(string, bool, bool)
 	submit = func(token string, offerToken, remember bool) {
@@ -214,7 +214,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		entry.Source = strings.TrimSpace(source.Text)
 		entry.Name = strings.TrimSpace(name.Text)
 		if entry.Name == "" {
-			setLabel(status, d.tr("请填写快捷方式名称。", "Enter a shortcut name."))
+			setLabel(status, d.tr("shortcut.enter_name"))
 			return
 		}
 		if !editing {
@@ -228,7 +228,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		if loadRule {
 			resolved, ok := engine.ResolveSingleRuleSource(entry.Source)
 			if !ok {
-				setLabel(status, d.tr("请选择一个 YAML 规则文件。", "Choose one YAML rule file."))
+				setLabel(status, d.tr("shortcut.single_file"))
 				return
 			}
 			entry.Source = resolved
@@ -259,7 +259,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		}
 		save.Disable()
 		closeButton.Disable()
-		setLabel(status, d.tr("正在保存…", "Saving…"))
+		setLabel(status, d.tr("shortcut.saving"))
 		access := engine.GitHubAccess{Token: token, Proxy: d.cfg.GitHubProxy, ProxyPrivate: d.cfg.GitHubProxyPrivate}
 		go func() {
 			result, err := d.installShortcut(ctx, manager, entry, loadRule, choice, access)
@@ -270,9 +270,9 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 				save.Enable()
 				closeButton.Enable()
 				if err != nil {
-					message := engine.DiagnosticText(err)
+					message := engine.DiagnosticTextForLocale(err, d.interfaceLocale())
 					if !choice.skip && errors.Is(err, os.ErrPermission) {
-						message += d.tr(" 可勾选“使用系统默认图标”后重试。", " Try again with the system default icon.")
+						message += d.tr("shortcut.icon_retry")
 					}
 					setLabel(status, message)
 					if offerToken && engine.IsGitHubAuthError(err) {
@@ -286,8 +286,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 				}
 				saved(result.entry.ID)
 				if result.fallback {
-					dialog.ShowInformation(d.tr("已使用默认图标", "Default icon used"),
-						d.tr("无法读取指定图标。快捷方式已使用 ScriptPanel 图标保存。", "The icon could not be loaded. The shortcut was saved with the ScriptPanel icon."), d.window)
+					d.showInformation(d.tr("shortcut.fallback_title"), d.tr("shortcut.fallback_message"))
 				}
 			})
 		}()
@@ -318,7 +317,7 @@ func (d *desktop) installShortcut(ctx context.Context, manager *shortcut.Manager
 			return installedShortcut{}, err
 		}
 		if len(rules) != 1 || !rules[0].SupportsCurrentPlatform() {
-			return installedShortcut{}, errors.New(d.tr("请选择适用于当前平台的单个规则文件。", "Choose one rule file for this platform."))
+			return installedShortcut{}, errors.New(d.tr("shortcut.platform_required"))
 		}
 		entry.Source, entry.RuleID = rules[0].Source, rules[0].ID
 		if icon.spec == "" {

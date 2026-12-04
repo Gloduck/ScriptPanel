@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"scriptpanel/internal/i18n"
 )
 
 type Choice struct {
@@ -295,25 +298,32 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 	return options, nil
 }
 func Submit(fields []Field, data map[string]any) (map[string]any, error) {
+	return SubmitLocalized(fields, data, "zh")
+}
+
+// SubmitLocalized 按界面语言返回输入提示，规则提供的字段标题和选项已在表单建立时解析。
+func SubmitLocalized(fields []Field, data map[string]any, uiLocale string) (map[string]any, error) {
 	output := map[string]any{}
 	for _, f := range fields {
 		value, ok := data[f.Key]
 		if !ok {
 			value = f.Value
 		}
-		v, err := f.validate(value)
+		v, err := f.validate(value, uiLocale)
 		if err != nil {
-			return nil, WithDiagnostic(fmt.Errorf("字段 %s: %w", f.Key, err), fmt.Sprintf("字段 %s (%s) 校验失败", f.Key, f.Kind))
+			cause := fmt.Errorf(i18n.Text(uiLocale, "forms.validation.fieldError"), f.Key, err)
+			summary := fmt.Sprintf(i18n.Text(uiLocale, "forms.validation.diagnostic"), f.Key, f.Kind)
+			return nil, WithDiagnostic(cause, summary)
 		}
 		output[f.Key] = v
 	}
 	return output, nil
 }
-func (f Field) validate(v any) (any, error) {
+func (f Field) validate(v any, uiLocale string) (any, error) {
 	a, isList := asList(v)
 	text, isText := v.(string)
 	if f.Required && (v == nil || (isText && text == "") || (isList && len(a) == 0)) {
-		return nil, fmt.Errorf("必填字段为空")
+		return nil, errors.New(i18n.Text(uiLocale, "forms.validation.required"))
 	}
 	if v == nil {
 		if f.Multiple || f.Kind == "multiSelect" {
@@ -345,11 +355,11 @@ func (f Field) validate(v any) (any, error) {
 	case "file":
 		if f.Multiple {
 			if !isList {
-				return nil, fmt.Errorf("需要路径数组")
+				return nil, errors.New(i18n.Text(uiLocale, "forms.validation.pathsExpected"))
 			}
 			out := make([]any, len(a))
 			for i, v := range a {
-				p, err := f.file(v)
+				p, err := f.file(v, uiLocale)
 				if err != nil {
 					return nil, err
 				}
@@ -360,12 +370,12 @@ func (f Field) validate(v any) (any, error) {
 		if isText && text == "" {
 			return nil, nil
 		}
-		return f.file(v)
+		return f.file(v, uiLocale)
 	default:
 		valid = false
 	}
 	if !valid {
-		return nil, fmt.Errorf("无效的 %s 值 %v", f.Kind, v)
+		return nil, fmt.Errorf(i18n.Text(uiLocale, "forms.validation.invalidValue"), f.Kind, v)
 	}
 	return v, nil
 }
@@ -377,10 +387,10 @@ func (f Field) hasChoice(v any) bool {
 	}
 	return false
 }
-func (f Field) file(v any) (string, error) {
+func (f Field) file(v any, uiLocale string) (string, error) {
 	s, ok := v.(string)
 	if !ok || s == "" {
-		return "", fmt.Errorf("需要非空路径")
+		return "", errors.New(i18n.Text(uiLocale, "forms.validation.pathRequired"))
 	}
 	p, err := filepath.Abs(s)
 	if err != nil {
@@ -392,11 +402,11 @@ func (f Field) file(v any) (string, error) {
 	}
 	if f.Mode == "directory" {
 		if !info.IsDir() {
-			return "", fmt.Errorf("%s 不是目录", p)
+			return "", fmt.Errorf(i18n.Text(uiLocale, "forms.validation.notDirectory"), p)
 		}
 	} else {
 		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s 不是文件", p)
+			return "", fmt.Errorf(i18n.Text(uiLocale, "forms.validation.notFile"), p)
 		}
 		if len(f.Extensions) > 0 {
 			for _, suffix := range f.Extensions {
@@ -404,7 +414,7 @@ func (f Field) file(v any) (string, error) {
 					return p, nil
 				}
 			}
-			return "", fmt.Errorf("文件后缀不匹配 %s", p)
+			return "", fmt.Errorf(i18n.Text(uiLocale, "forms.validation.extensionMismatch"), p)
 		}
 	}
 	return p, nil

@@ -9,13 +9,14 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"scriptpanel/internal/engine"
 	"scriptpanel/internal/shortcut"
 )
 
 func (d *desktop) openShortcuts() {
 	manager, err := shortcut.Open()
 	if err != nil {
-		dialog.ShowError(err, d.window)
+		d.showInformation(d.tr("common.error"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
 		return
 	}
 	var entries []shortcut.Entry
@@ -32,23 +33,23 @@ func (d *desktop) openShortcuts() {
 	})
 	var refresh func(string)
 	ctx, cancel := context.WithCancel(context.Background())
-	edit := widget.NewButton(d.tr("编辑", "Edit"), func() {
+	edit := widget.NewButton(d.tr("common.edit"), func() {
 		if selected < 0 {
 			return
 		}
 		d.editShortcut(manager, entries[selected], refresh)
 	})
-	remove := widget.NewButton(d.tr("移除", "Remove"), func() {
+	remove := widget.NewButton(d.tr("common.remove"), func() {
 		if selected < 0 {
 			return
 		}
 		entry := entries[selected]
-		message := fmt.Sprintf(d.tr("移除“%s”的快捷方式？\n%s", "Remove the shortcut for “%s”?\n%s"), entry.Name, entry.Path)
-		dialog.ShowConfirm(d.tr("移除快捷方式", "Remove shortcut"), message, func(ok bool) {
+		message := fmt.Sprintf(d.tr("shortcut.confirm_removal"), entry.Name, entry.Path)
+		confirm := dialog.NewConfirm(d.tr("shortcut.remove"), message, func(ok bool) {
 			if !ok {
 				return
 			}
-			progress := dialog.NewCustomWithoutButtons(d.tr("正在移除快捷方式", "Removing shortcut"), widget.NewProgressBarInfinite(), d.window)
+			progress := dialog.NewCustomWithoutButtons(d.tr("shortcut.removing"), widget.NewProgressBarInfinite(), d.window)
 			progress.Show()
 			go func() {
 				err := manager.Remove(entry.ID)
@@ -58,15 +59,18 @@ func (d *desktop) openShortcuts() {
 					}
 					progress.Hide()
 					if err != nil {
-						dialog.ShowError(err, d.window)
+						d.showInformation(d.tr("common.error"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
 						return
 					}
 					refresh("")
 				})
 			}()
 		}, d.window)
+		confirm.SetDismissText(d.tr("common.cancel"))
+		confirm.SetConfirmText(d.tr("common.remove"))
+		confirm.Show()
 	})
-	add := widget.NewButtonWithIcon(d.tr("添加", "Add"), theme.ContentAddIcon(), func() {
+	add := widget.NewButtonWithIcon(d.tr("common.add"), theme.ContentAddIcon(), func() {
 		d.editShortcut(manager, shortcut.Entry{}, refresh)
 	})
 	list.OnSelected = func(i widget.ListItemID) {
@@ -74,7 +78,7 @@ func (d *desktop) openShortcuts() {
 		entry := entries[i]
 		target := entry.Source
 		if entry.Kind == shortcut.Main {
-			target = d.tr("ScriptPanel 主程序", "ScriptPanel application")
+			target = d.tr("shortcut.application")
 		}
 		detail.SetText(target + "\n" + entry.Path)
 		edit.Enable()
@@ -89,7 +93,7 @@ func (d *desktop) openShortcuts() {
 		detail.SetText("")
 		list.Refresh()
 		if len(entries) == 0 {
-			detail.SetText(d.tr("未找到快捷方式。", "No shortcuts found."))
+			detail.SetText(d.tr("shortcut.empty"))
 			return
 		}
 		choice := 0
@@ -112,7 +116,7 @@ func (d *desktop) openShortcuts() {
 					return
 				}
 				if err != nil {
-					dialog.ShowError(err, d.window)
+					d.showInformation(d.tr("common.error"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
 					return
 				}
 				showEntries(found, prefer)
@@ -121,12 +125,12 @@ func (d *desktop) openShortcuts() {
 	}
 	detailScroll := container.NewVScroll(detail)
 	detailScroll.SetMinSize(fyne.NewSize(0, 5*theme.TextSize()+2*theme.Padding()))
-	panel := dialog.NewCustomWithoutButtons(d.tr("快捷方式", "Shortcuts"),
+	panel := dialog.NewCustomWithoutButtons(d.tr("shortcuts.title"),
 		container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), detailScroll), nil, nil, list), d.window)
 	panel.SetOnClosed(cancel)
 	edit.Disable()
 	remove.Disable()
-	panel.SetButtons([]fyne.CanvasObject{add, edit, remove, widget.NewButton(d.tr("关闭", "Close"), panel.Hide)})
+	panel.SetButtons([]fyne.CanvasObject{add, edit, remove, widget.NewButton(d.tr("common.close"), panel.Hide)})
 	size := d.window.Canvas().Size()
 	panel.Resize(fyne.NewSize(min(640, size.Width-16), min(470, size.Height-16)))
 	panel.Show()

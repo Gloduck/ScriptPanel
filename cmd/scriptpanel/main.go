@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/i18n"
 	"scriptpanel/internal/logging"
 	"scriptpanel/internal/settings"
 	"scriptpanel/internal/tools"
@@ -70,11 +71,8 @@ func (t *terminal) read(ctx context.Context) (string, error) {
 	}
 }
 
-func (t *terminal) label(zh, en string) string {
-	if strings.HasPrefix(strings.ToLower(t.lang), "zh") {
-		return zh
-	}
-	return en
+func (t *terminal) label(key string) string {
+	return i18n.Text(t.lang, key)
 }
 
 var inlineBreaks = strings.NewReplacer("\r\n", ", ", "\n", ", ", "\r", ", ")
@@ -82,25 +80,25 @@ var inlineBreaks = strings.NewReplacer("\r\n", ", ", "\n", ", ", "\r", ", ")
 func (t *terminal) showField(f engine.Field, index, total int) {
 	fmt.Fprintf(os.Stderr, "\n[%d/%d] %s", index+1, total, inlineBreaks.Replace(f.Title))
 	if f.Value != nil {
-		fmt.Fprintf(os.Stderr, " | %s %s", t.label("默认值", "Default"), inlineBreaks.Replace(fmt.Sprint(f.Value)))
+		fmt.Fprintf(os.Stderr, " | %s %s", t.label("cli.form.defaultValue"), inlineBreaks.Replace(fmt.Sprint(f.Value)))
 	}
 	var hint string
 	switch f.Kind {
 	case "textarea":
-		hint = t.label("单独输入 . 后回车结束", "Enter . on its own line to finish")
+		hint = t.label("cli.form.finishMultiline")
 	case "bool":
-		hint = t.label("输入 y 或 n。", "Enter y or n.")
+		hint = t.label("cli.form.enterBoolean")
 	case "select":
-		hint = t.label("输入选项序号。", "Enter an option number.")
+		hint = t.label("cli.form.chooseOptionNumber")
 	case "multiSelect":
-		hint = t.label("用英文逗号分隔选项序号，如 1,2。", "Separate option numbers with commas, e.g. 1,2.")
+		hint = t.label("cli.form.chooseMultipleOptionNumbers")
 	case "file":
 		if f.Multiple {
-			hint = t.label("输入一个路径或 JSON 路径数组。", "Enter one path or a JSON array of paths.")
+			hint = t.label("cli.form.enterPaths")
 		}
 	}
 	if hint != "" {
-		fmt.Fprintf(os.Stderr, " | %s %s", t.label("提示", "Hint"), hint)
+		fmt.Fprintf(os.Stderr, " | %s %s", t.label("cli.form.hint"), hint)
 	}
 	fmt.Fprintln(os.Stderr)
 	for i, choice := range f.Options {
@@ -141,7 +139,7 @@ func (t *terminal) field(ctx context.Context, f engine.Field) (any, error) {
 	option := func(s string) (any, error) {
 		i, err := strconv.Atoi(strings.TrimSpace(s))
 		if err != nil || i < 1 || i > len(f.Options) {
-			return nil, errors.New("选项序号无效")
+			return nil, errors.New(t.label("cli.form.invalidOptionNumber"))
 		}
 		return f.Options[i-1].Value, nil
 	}
@@ -153,12 +151,16 @@ func (t *terminal) field(ctx context.Context, f engine.Field) (any, error) {
 		case "n", "no", "false", "0":
 			return false, nil
 		}
-		return nil, errors.New("请输入 y 或 n")
+		return nil, errors.New(t.label("cli.form.invalidBoolean"))
 	case "number":
 		if i, err := strconv.ParseInt(line, 10, 64); err == nil {
 			return i, nil
 		}
-		return strconv.ParseFloat(line, 64)
+		value, err := strconv.ParseFloat(line, 64)
+		if err != nil {
+			return nil, errors.New(t.label("cli.form.invalidNumber"))
+		}
+		return value, nil
 	case "select":
 		return option(line)
 	case "multiSelect":
@@ -177,8 +179,10 @@ func (t *terminal) field(ctx context.Context, f engine.Field) (any, error) {
 				return []any{line}, nil
 			}
 			var values []any
-			err := json.Unmarshal([]byte(line), &values)
-			return values, err
+			if err := json.Unmarshal([]byte(line), &values); err != nil {
+				return nil, errors.New(t.label("cli.form.invalidPathList"))
+			}
+			return values, nil
 		}
 	}
 	return line, nil
@@ -186,12 +190,12 @@ func (t *terminal) field(ctx context.Context, f engine.Field) (any, error) {
 
 func (t *terminal) Form(ctx context.Context, id, title string, fields []engine.Field) (map[string]any, error) {
 	if t.answers != nil {
-		return engine.Submit(fields, t.answers[id])
+		return engine.SubmitLocalized(fields, t.answers[id], t.lang)
 	}
-	fmt.Fprintf(os.Stderr, "\n[%s] %s", t.label("表单", "Form"), inlineBreaks.Replace(title))
+	fmt.Fprintf(os.Stderr, "\n[%s] %s", t.label("cli.form.heading"), inlineBreaks.Replace(title))
 	for _, f := range fields {
 		if f.Value != nil {
-			fmt.Fprintf(os.Stderr, " | %s %s", t.label("提示", "Hint"), t.label("首行回车可沿用默认值", "Press Enter on the first line to keep the default"))
+			fmt.Fprintf(os.Stderr, " | %s %s", t.label("cli.form.hint"), t.label("cli.form.keepDefault"))
 			break
 		}
 	}
@@ -206,13 +210,13 @@ func (t *terminal) Form(ctx context.Context, id, title string, fields []engine.F
 			}
 			if err == nil {
 				var normalized map[string]any
-				normalized, err = engine.Submit([]engine.Field{f}, map[string]any{f.Key: value})
+				normalized, err = engine.SubmitLocalized([]engine.Field{f}, map[string]any{f.Key: value}, t.lang)
 				if err == nil {
 					values[f.Key] = normalized[f.Key]
 					break
 				}
 			}
-			fmt.Fprintf(os.Stderr, "  %s  %v\n", t.label("错误", "Error"), err)
+			fmt.Fprintf(os.Stderr, "  %s  %v\n", t.label("cli.form.error"), err)
 		}
 	}
 	return values, nil
@@ -222,17 +226,14 @@ func (t *terminal) Progress(id, title, status string) {
 		fmt.Fprintln(os.Stderr)
 		t.showingProgress = false
 	}
-	t.log.Logf(logging.Debug, "步骤 %s (%s)", id, status)
+	t.log.Logf(logging.Debug, t.label("cli.progress.step"), id, status)
 }
 
 func (t *terminal) downloadProgress(done, total int64) {
 	if !t.log.Enabled(logging.Info) {
 		return
 	}
-	label := "Downloaded"
-	if strings.HasPrefix(strings.ToLower(t.lang), "zh") {
-		label = "已下载"
-	}
+	label := t.label("cli.progress.downloaded")
 	message := fmt.Sprintf("%s %d B", label, done)
 	if total >= 0 {
 		percent := 100.0
@@ -261,7 +262,7 @@ func execute(args []string) error {
 		if err := cliLog.SetLevel(cfg.LogLevel); err != nil {
 			return err
 		}
-		cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel(cfg.Lang))
+		cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel(cfg.UILocale))
 		help("")
 		return nil
 	}
@@ -276,7 +277,7 @@ func execute(args []string) error {
 	if err := cliLog.SetLevel(opts.LogLevel); err != nil {
 		return err
 	}
-	cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel(opts.Lang))
+	cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel(opts.UILocale))
 	sources := opts.Sources()
 	if opts.rules != nil {
 		sources = nil
@@ -285,10 +286,7 @@ func execute(args []string) error {
 		}
 	}
 	if len(sources) == 0 {
-		message := "No rule source selected. Use --rules or set ruleDirectory or githubRepository in the configuration file."
-		if strings.HasPrefix(strings.ToLower(opts.Lang), "zh") {
-			message = "尚未选择规则来源。请使用 --rules 指定，或在配置文件中设置 ruleDirectory 或 githubRepository。"
-		}
+		message := i18n.Text(opts.UILocale, "cli.sources.notSelected")
 		if opts.action == "run" {
 			return errors.New(message)
 		}
@@ -307,7 +305,7 @@ func execute(args []string) error {
 		level = logging.Error
 	}
 	for _, issue := range loaded.Issues {
-		cliLog.Logf(level, "加载规则: %s", engine.DiagnosticText(issue))
+		cliLog.Logf(level, i18n.Text(opts.UILocale, "cli.sources.loadError"), engine.DiagnosticTextForLocale(issue, opts.UILocale))
 	}
 	if loaded.Loaded == 0 {
 		return errReported
@@ -318,10 +316,7 @@ func execute(args []string) error {
 			for _, group := range rule.FunctionGroups() {
 				label := group.Name
 				if label == "" {
-					label = "Default"
-					if strings.HasPrefix(strings.ToLower(opts.Lang), "zh") {
-						label = "默认组"
-					}
+					label = i18n.Text(opts.UILocale, "cli.list.defaultGroup")
 				}
 				fmt.Printf("  %s\n", label)
 				for _, f := range group.Functions {
@@ -336,11 +331,11 @@ func execute(args []string) error {
 		for _, f := range rule.Functions {
 			if f.ID == opts.functionID {
 				if opts.dryRun {
-					printPreview(f, rule.Templates, opts.Lang)
+					printPreview(f, rule.Templates, opts.Lang, opts.UILocale)
 					return nil
 				}
 				stderrInfo, _ := os.Stderr.Stat()
-				ui := &terminal{lang: opts.Lang, log: cliLog, interactiveProgress: stderrInfo != nil && stderrInfo.Mode()&os.ModeCharDevice != 0}
+				ui := &terminal{lang: opts.UILocale, log: cliLog, interactiveProgress: stderrInfo != nil && stderrInfo.Mode()&os.ModeCharDevice != 0}
 				if opts.answerFile != "" {
 					data, err := os.ReadFile(opts.answerFile)
 					if err != nil {
@@ -350,18 +345,18 @@ func execute(args []string) error {
 						return fmt.Errorf("%s: %w", opts.answerFile, err)
 					}
 					if ui.answers == nil {
-						return fmt.Errorf("%s: 答案文件必须是 JSON 对象", opts.answerFile)
+						return fmt.Errorf(ui.label("cli.run.invalidAnswers"), opts.answerFile)
 					}
 				}
 				native := tools.New()
 				native.OnDownloadProgress = ui.downloadProgress
 				native.OnDiagnostic = func(level logging.Level, message string) { cliLog.Logf(level, "%s", message) }
-				cliLog.Logf(logging.Info, "开始功能 %s", f.ID)
-				result := engine.Run(ctx, f, opts.Lang, ui, native)
+				cliLog.Logf(logging.Info, ui.label("cli.run.started"), f.ID)
+				result := engine.RunLocalized(ctx, f, opts.Lang, opts.UILocale, ui, native)
 				for _, msg := range result.Diagnostics {
 					cliLog.Logf(logging.Error, "%s", msg)
 				}
-				cliLog.Logf(logging.Info, "结束功能 %s (%s)", f.ID, result.Status)
+				cliLog.Logf(logging.Info, ui.label("cli.run.finished"), f.ID, result.Status)
 				if result.Status != "success" {
 					if result.Message == "" {
 						return errReported
@@ -374,7 +369,7 @@ func execute(args []string) error {
 		}
 	}
 	if opts.action == "run" {
-		return fmt.Errorf("当前平台找不到功能 %s/%s", opts.toolID, opts.functionID)
+		return fmt.Errorf(i18n.Text(opts.UILocale, "cli.run.functionNotFound"), opts.toolID, opts.functionID)
 	}
 	return nil
 }

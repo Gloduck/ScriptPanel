@@ -14,6 +14,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/i18n"
 	"scriptpanel/internal/logging"
 	"scriptpanel/internal/settings"
 )
@@ -250,5 +251,85 @@ func TestOpenSourcesUseConfiguredLocalFolderAndRepository(t *testing.T) {
 	test.Tap(requirePickerControl(t, panel, func(b *widget.Button) bool { return b.Text == "Cancel" }))
 	if d.cfg.GitHubToken != "saved-test-token" || token.Text != "" || d.cancelSource != nil {
 		t.Fatal("取消手动打开时仍启动了加载或修改了已存令牌")
+	}
+}
+
+func TestSettingsChangesLanguageWithoutLosingSelection(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, dir)
+	}
+	for _, key := range []string{"LANG", "LC_ALL", "LC_MESSAGES"} {
+		t.Setenv(key, "en_US.UTF-8")
+	}
+	path := filepath.Join(dir, "scriptpanel.json")
+	if err := os.WriteFile(path, []byte(`{"lang":"en","uiLanguage":"en","keep":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "scriptpanel-gui")
+	cfg, err := settings.LoadForExecutable(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := test.NewApp()
+	defer a.Quit()
+	w := a.NewWindow("ScriptPanel")
+	defer w.Close()
+	d := &desktop{window: w, cfg: cfg, lang: cfg.Lang, uiLocale: cfg.UILocale, selected: -1}
+	w.SetContent(d.content())
+	w.Resize(fyne.NewSize(760, 540))
+	w.Show()
+	tr := map[string]any{"en": "Inspect", "zh": "检查"}
+	d.applyRules([]engine.Rule{{ID: "other"}, {ID: "chosen", Description: tr, Functions: []engine.Function{{ID: "f", Title: tr}}}})
+	d.toolList.Select(1)
+	button := func(root fyne.CanvasObject, text string) *widget.Button {
+		t.Helper()
+		return requirePickerControl(t, root, func(b *widget.Button) bool { return b.Text == text })
+	}
+	change := func(open, choice, action string) {
+		t.Helper()
+		test.Tap(button(w.Content(), open))
+		panel := w.Canvas().Overlays().Top()
+		language := requirePickerControl(t, panel, func(s *widget.Select) bool {
+			return slices.Contains(s.Options, "English") && slices.Contains(s.Options, "简体中文")
+		})
+		language.SetSelected(choice)
+		test.Tap(button(panel, action))
+	}
+	change("Settings", "简体中文", "Cancel")
+	if d.lang != "en" || d.description.Text != "Inspect" {
+		t.Fatalf("取消改变了界面语言 %q", d.lang)
+	}
+	// 显式启动参数在本次窗口优先，用户仍可保存下次启动的偏好。
+	d.langOverride = "en"
+	change("Settings", "简体中文", "Save")
+	button(w.Content(), "Settings")
+	if d.cfg.UILanguage != "zh" || d.uiLocale != "en" {
+		t.Fatalf("启动参数或已保存偏好失效：%q / %q", d.uiLocale, d.cfg.UILanguage)
+	}
+	d.langOverride = ""
+	change("Settings", "简体中文", "Save")
+	if len(d.rules) != 2 || d.selected != 1 || d.description.Text != "Inspect" {
+		t.Fatalf("保存后规则选择或语言有误：选中 %d，描述 %q", d.selected, d.description.Text)
+	}
+	button(d.groups, "Inspect")
+	requirePickerControl(t, d.groups, func(l *widget.Label) bool { return l.Text == "默认组" })
+	loaded, err := settings.LoadForExecutable(exe)
+	if err != nil || loaded.UILanguage != "zh" || loaded.Lang != "en" {
+		t.Fatalf("已保存的语言未在重新加载时生效 %q，%v", loaded.Lang, err)
+	}
+	change("设置", "跟随系统", "保存")
+	if i18n.Resolve("") == "zh" {
+		button(w.Content(), "设置")
+	} else {
+		button(w.Content(), "Settings")
+	}
+	if d.selected != 1 || d.description.Text != "Inspect" {
+		t.Fatalf("恢复跟随系统时选择或语言有误：%d，%q", d.selected, d.description.Text)
+	}
+	data, err := os.ReadFile(path)
+	var raw map[string]any
+	if err != nil || json.Unmarshal(data, &raw) != nil || raw["keep"] != true || raw["lang"] != "en" || raw["uiLanguage"] != "" {
+		t.Fatalf("跟随系统设置未正确保存 %s，%v", data, err)
 	}
 }

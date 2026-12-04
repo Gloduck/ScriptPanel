@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"scriptpanel/internal/i18n"
 )
 
 type Interaction interface {
@@ -26,6 +28,7 @@ type execution struct {
 	tools     ToolRuntime
 	expr      *Expressions
 	locale    string
+	uiLocale  string
 	templates map[string]*Template
 	result    RunResult
 	started   []record
@@ -100,7 +103,7 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 		if err != nil {
 			return nil, err
 		}
-		return Submit(fields, answer)
+		return SubmitLocalized(fields, answer, e.uiLocale)
 	case "finish":
 		if err := validateText(v); err != nil {
 			return nil, err
@@ -116,10 +119,10 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 func (e *execution) recordStepError(f *callFrame, s Step, cause error) {
 	r := &e.result
 	id := f.prefix + s.ID
-	reason := DiagnosticText(cause)
-	detail := fmt.Sprintf("步骤 %s: %s", id, reason)
+	reason := DiagnosticTextForLocale(cause, e.uiLocale)
+	detail := fmt.Sprintf(i18n.Text(e.uiLocale, "run.stepError"), id, reason)
 	if s.RollbackFor != "" {
-		detail = fmt.Sprintf("回滚 %s 失败: %s", id, reason)
+		detail = fmt.Sprintf(i18n.Text(e.uiLocale, "run.rollbackError"), id, reason)
 		r.RollbackErrors = append(r.RollbackErrors, detail)
 	}
 	r.Diagnostics = append(r.Diagnostics, detail)
@@ -222,9 +225,19 @@ func (e *execution) runSteps(ctx context.Context, f *callFrame) error {
 func Run(ctx context.Context, f Function, locale string, ui Interaction, tools ToolRuntime) RunResult {
 	return RunWithExpressions(ctx, f, locale, ui, tools, NewExpressions())
 }
+
+// RunLocalized 分别使用规则语言解析作者文案，使用界面语言报告程序提示。
+func RunLocalized(ctx context.Context, f Function, ruleLocale, uiLocale string, ui Interaction, tools ToolRuntime) RunResult {
+	return runWithLocales(ctx, f, ruleLocale, uiLocale, ui, tools, NewExpressions())
+}
+
 func RunWithExpressions(ctx context.Context, f Function, locale string, ui Interaction, tools ToolRuntime, expr *Expressions) RunResult {
+	return runWithLocales(ctx, f, locale, locale, ui, tools, expr)
+}
+
+func runWithLocales(ctx context.Context, f Function, ruleLocale, uiLocale string, ui Interaction, tools ToolRuntime, expr *Expressions) RunResult {
 	e := &execution{
-		ui: ui, tools: tools, expr: expr, locale: locale, templates: f.templates,
+		ui: ui, tools: tools, expr: expr, locale: ruleLocale, uiLocale: uiLocale, templates: f.templates,
 		result: RunResult{Status: "success", Outputs: map[string]any{}},
 	}
 	root := &callFrame{expressionScope: expressionScope{steps: e.result.Outputs}, body: f.Steps}
@@ -237,7 +250,7 @@ func RunWithExpressions(ctx context.Context, f Function, locale string, ui Inter
 		if err := tools.CleanupSuccess(); err != nil {
 			e.result.Status = "failed"
 			e.result.Message = ""
-			e.result.Diagnostics = append(e.result.Diagnostics, fmt.Sprintf("清理临时目录失败: %s", DiagnosticText(err)))
+			e.result.Diagnostics = append(e.result.Diagnostics, fmt.Sprintf(i18n.Text(uiLocale, "run.cleanupError"), DiagnosticTextForLocale(err, uiLocale)))
 		}
 	}
 	if e.result.Status != "success" {

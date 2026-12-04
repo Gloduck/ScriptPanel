@@ -6,14 +6,15 @@ import (
 	"os"
 	"path/filepath"
 
+	"scriptpanel/internal/i18n"
 	"scriptpanel/internal/logging"
 )
 
 var desktopLog = logging.New(os.Stderr, "ScriptPanel ", log.LstdFlags)
 
-func setDesktopLogLevel(level string) {
+func setDesktopLogLevel(level, locale string) {
 	if err := desktopLog.SetLevel(level); err != nil {
-		desktopLog.Logf(logging.Error, "设置日志等级失败: %v", err)
+		desktopLog.Logf(logging.Error, i18n.Text(locale, "log.set_log_level"), err)
 	}
 }
 

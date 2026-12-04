@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/xml"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -241,7 +240,7 @@ func nativeLinks(dir string, recursive bool) ([]nativeLink, error) {
 		}
 		var pairs [][2]string
 		if err = json.Unmarshal(raw, &pairs); err != nil {
-			return nil, fmt.Errorf("读取 Finder 替身失败：%w", err)
+			return nil, shortcutMessage("shortcut.read_alias", err)
 		}
 		for _, pair := range pairs {
 			links = append(links, nativeLink{Path: pair[0], Name: filepath.Base(pair[0]), Target: bundleTarget(pair[1])})

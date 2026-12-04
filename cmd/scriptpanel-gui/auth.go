@@ -11,17 +11,17 @@ import (
 
 func (d *desktop) askAccessToken(retry func(string, bool)) {
 	token := widget.NewPasswordEntry()
-	token.SetPlaceHolder(d.tr("有权读取此仓库的令牌", "Token with read access to this repository"))
+	token.SetPlaceHolder(d.tr("auth.token_hint"))
 	token.Validator = func(value string) error {
 		if strings.TrimSpace(value) == "" {
-			return errors.New(d.tr("请输入访问令牌", "Enter an access token"))
+			return errors.New(d.tr("auth.enter_token"))
 		}
 		return nil
 	}
-	save := widget.NewCheck(d.tr("验证成功后保存到设置", "Save in settings after successful access"), nil)
-	form := dialog.NewForm(d.tr("GitHub 访问授权", "GitHub access"), d.tr("重试", "Retry"), d.tr("取消", "Cancel"),
+	save := widget.NewCheck(d.tr("auth.remember"), nil)
+	form := dialog.NewForm(d.tr("auth.title"), d.tr("common.retry"), d.tr("common.cancel"),
 		[]*widget.FormItem{
-			widget.NewFormItem(d.tr("访问令牌", "Access token"), token),
+			widget.NewFormItem(d.tr("auth.token"), token),
 			widget.NewFormItem("", save),
 		}, func(ok bool) {
 			value := strings.TrimSpace(token.Text)
@@ -41,10 +41,14 @@ func (d *desktop) saveAccessToken(value string) {
 	prefs.GitHubToken = value
 	cfg, err := d.cfg.SavePreferences(prefs)
 	if err != nil {
-		dialog.ShowInformation(d.tr("令牌未保存", "Token not saved"),
-			d.tr("规则已读取，令牌仅用于本次加载。请检查配置文件和软件所在目录的写入权限。",
-				"The rule was loaded. Check the config file and write access to the application folder to save the token."), d.window)
+		d.showInformation(d.tr("auth.unsaved_title"), d.tr("auth.unsaved"))
 		return
 	}
 	d.cfg = cfg
+}
+
+func (d *desktop) showInformation(title, message string) {
+	panel := dialog.NewInformation(title, message, d.window)
+	panel.SetDismissText(d.tr("common.ok"))
+	panel.Show()
 }

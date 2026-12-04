@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"scriptpanel/internal/i18n"
 )
 
 // SourceLoad 汇总已加载的工具。单个来源不可用时，其他来源的规则仍然可用。
@@ -26,7 +28,10 @@ type sourceIssue struct {
 }
 
 func (e *sourceIssue) Error() string {
-	return fmt.Sprintf("来源 %d: %s", e.index, DiagnosticText(e.err))
+	return e.LocalizedText("zh")
+}
+func (e *sourceIssue) LocalizedText(locale string) string {
+	return fmt.Sprintf(i18n.Text(locale, "sources.loadError"), e.index, DiagnosticTextForLocale(e.err, locale))
 }
 func (e *sourceIssue) DiagnosticText() string { return e.Error() }
 func (e *sourceIssue) Unwrap() error          { return e.err }
@@ -53,7 +58,7 @@ func (access GitHubAccess) LoadSources(ctx context.Context, sources []string) So
 				continue
 			}
 			if seen[rule.ID] {
-				result.Issues = append(result.Issues, fmt.Errorf("多个来源包含工具 %q，已采用首个定义", rule.ID))
+				result.Issues = append(result.Issues, &diagnosticError{key: "sources.duplicateRule", args: []any{rule.ID}})
 				continue
 			}
 			seen[rule.ID] = true

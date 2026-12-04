@@ -2,7 +2,6 @@ package shortcut
 
 import (
 	"bufio"
-	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -185,7 +184,7 @@ func nativeLinks(dir string, recursive bool) ([]nativeLink, error) {
 
 func writeNative(stage string, link nativeLink, _ []byte) error {
 	if strings.IndexFunc(link.RuleID, func(r rune) bool { return r == '\n' || r == '\r' }) >= 0 {
-		return errors.New("规则 ID 不可包含换行")
+		return shortcutMessage("shortcut.invalid_rule_id")
 	}
 	args := append([]string{link.Target}, link.Args...)
 	for i := range args {
