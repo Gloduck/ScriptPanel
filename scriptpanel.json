@@ -1,5 +1,7 @@
 {
   "ruleDirectory": "",
   "githubRepository": "",
+  "githubProxy": "",
+  "githubProxyPrivate": false,
   "lang": ""
 }

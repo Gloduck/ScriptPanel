@@ -34,12 +34,43 @@ func (d *desktop) openSettings() {
 	repo := widget.NewEntry()
 	repo.SetPlaceHolder(d.tr("仓库名 或 所有者/仓库名", "Repository or owner/repository"))
 	repo.SetText(d.cfg.GitHubRepository)
+	off := d.tr("关闭（直连）", "Off (direct)")
+	hosts := engine.GitHubProxyHosts()
+	names := map[string]string{
+		"gh-proxy.org":     d.tr("主站 IPv4", "Main IPv4"),
+		"v4.gh-proxy.org":  d.tr("优选 IPv4", "Optimized IPv4"),
+		"v6.gh-proxy.org":  d.tr("优选 IPv4/IPv6", "Optimized IPv4/IPv6"),
+		"cdn.gh-proxy.org": d.tr("自建 IPv4", "Self-hosted IPv4"),
+	}
+	options := []string{off}
+	selected := 0
+	for i, host := range hosts {
+		options = append(options, names[host]+" ("+host+")")
+		if d.cfg.GitHubProxy == host {
+			selected = i + 1
+		}
+	}
+	privateProxy := widget.NewCheck(d.tr("通过代理访问私有仓库", "Use the proxy for private repositories"), nil)
+	proxy := widget.NewSelect(options, func(value string) {
+		if value == off {
+			privateProxy.SetChecked(false)
+			privateProxy.Disable()
+		} else {
+			privateProxy.Enable()
+		}
+	})
+	proxy.SetSelectedIndex(selected)
+	privateProxy.SetChecked(selected > 0 && d.cfg.GitHubProxyPrivate)
+	privateProxyItem := widget.NewFormItem("", privateProxy)
+	privateProxyItem.HintText = d.tr("开启后，所选节点会收到 GitHub 令牌。", "When enabled, the selected proxy receives your GitHub token.")
 
 	form := widget.NewForm(
 		widget.NewFormItem(d.tr("日志等级", "Log level"), level),
 		widget.NewFormItem(d.tr("本地规则目录", "Local rules folder"), container.NewBorder(nil, nil, nil, browse, directory)),
 		widget.NewFormItem(d.tr("GitHub 令牌", "GitHub token"), token),
 		widget.NewFormItem(d.tr("默认 GitHub 仓库", "Default GitHub repository"), repo),
+		widget.NewFormItem(d.tr("GitHub 代理", "GitHub proxy"), proxy),
+		privateProxyItem,
 	)
 	problem := widget.NewLabel("")
 	problem.Importance = widget.DangerImportance
@@ -56,6 +87,10 @@ func (d *desktop) openSettings() {
 			}
 		}
 		p := settings.Preferences{LogLevel: level.Selected, RuleDirectory: directory.Text, GitHubToken: token.Text, GitHubRepository: name}
+		if i := proxy.SelectedIndex(); i > 0 {
+			p.GitHubProxy = hosts[i-1]
+			p.GitHubProxyPrivate = privateProxy.Checked
+		}
 		if err := d.applyPreferences(p); err != nil {
 			setLabel(problem, d.tr("设置保存失败。请检查配置文件格式和软件所在目录的写入权限。", "Could not save settings. Check the config file format and write access to the application folder."))
 			return
@@ -66,6 +101,6 @@ func (d *desktop) openSettings() {
 	panel.SetButtons([]fyne.CanvasObject{widget.NewButton(d.tr("取消", "Cancel"), panel.Hide), save})
 	panel.SetOnClosed(func() { token.SetText("") })
 	size := d.window.Canvas().Size()
-	panel.Resize(fyne.NewSize(min(620, max(1, size.Width-24)), min(340, max(1, size.Height-24))))
+	panel.Resize(fyne.NewSize(min(620, max(1, size.Width-24)), min(410, max(1, size.Height-24))))
 	panel.Show()
 }

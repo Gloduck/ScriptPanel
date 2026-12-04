@@ -263,3 +263,37 @@ func writeTestConfig(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestGitHubProxyPreference(t *testing.T) {
+	privateTestPath(t)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "scriptpanel")
+	path := filepath.Join(dir, "scriptpanel.json")
+	for _, input := range []string{"https://v4.gh-proxy.org/", "v4.gh-proxy.org"} {
+		if err := os.WriteFile(path, []byte(`{"githubProxy":"`+input+`","extra":true}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadForExecutable(exe)
+		if err != nil || cfg.GitHubProxy != "v4.gh-proxy.org" {
+			t.Fatalf("加载代理 %q：%q，%v", input, cfg.GitHubProxy, err)
+		}
+		p := cfg.Preferences
+		p.GitHubProxy = "https://unlisted.example"
+		if _, err := cfg.SavePreferences(p); err == nil {
+			t.Fatal("保存了未列出的代理")
+		}
+		p.GitHubProxy = ""
+		if _, err := cfg.SavePreferences(p); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = LoadForExecutable(exe)
+		if err != nil || cfg.GitHubProxy != "" {
+			t.Fatalf("未保存直连设置 %v", err)
+		}
+		data, err := os.ReadFile(path)
+		var fields map[string]json.RawMessage
+		if err != nil || json.Unmarshal(data, &fields) != nil || string(fields["extra"]) != "true" {
+			t.Fatal("代理保存覆盖了其他配置")
+		}
+	}
+}

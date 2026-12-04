@@ -12,10 +12,12 @@ import (
 )
 
 type Preferences struct {
-	LogLevel         string `json:"logLevel"`
-	RuleDirectory    string `json:"ruleDirectory"`
-	GitHubToken      string `json:"githubToken"`
-	GitHubRepository string `json:"githubRepository"`
+	LogLevel           string `json:"logLevel"`
+	RuleDirectory      string `json:"ruleDirectory"`
+	GitHubToken        string `json:"githubToken"`
+	GitHubRepository   string `json:"githubRepository"`
+	GitHubProxy        string `json:"githubProxy"`
+	GitHubProxyPrivate bool   `json:"githubProxyPrivate"`
 }
 
 func PreferencesPath() (string, error) {
@@ -32,6 +34,10 @@ func (p *Preferences) normalize() error {
 		return err
 	}
 	p.LogLevel = level
+	p.GitHubProxy, err = engine.NormalizeGitHubProxy(p.GitHubProxy)
+	if err != nil {
+		return err
+	}
 	p.GitHubToken = strings.TrimSpace(p.GitHubToken)
 	p.GitHubRepository = strings.TrimSpace(p.GitHubRepository)
 	if p.GitHubRepository != "" {
@@ -72,7 +78,7 @@ func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
 		}
 	}
 	remove("repository")
-	set := func(key, value string) {
+	set := func(key string, value any) {
 		// JSON 读取兼容字段名大小写。修改字段时一并替换原有拼法。
 		remove(key)
 		fields[key], _ = json.Marshal(value)
@@ -85,6 +91,12 @@ func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
 	}
 	if edited.GitHubToken != cfg.GitHubToken {
 		set("githubToken", edited.GitHubToken)
+	}
+	if edited.GitHubProxy != cfg.GitHubProxy {
+		set("githubProxy", edited.GitHubProxy)
+	}
+	if edited.GitHubProxyPrivate != cfg.GitHubProxyPrivate {
+		set("githubProxyPrivate", edited.GitHubProxyPrivate)
 	}
 	if edited.RuleDirectory != cfg.RuleDirectory {
 		set("ruleDirectory", edited.RuleDirectory)

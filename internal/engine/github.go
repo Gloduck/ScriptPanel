@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,33 @@ func LoadSource(ctx context.Context, source string) ([]Rule, error) {
 
 // LoadSourceWithToken 仅把凭据用于当前 GitHub 加载。普通文件访问不读取认证环境变量。
 func LoadSourceWithToken(ctx context.Context, source, token string) ([]Rule, error) {
+	return (GitHubAccess{Token: token}).LoadSource(ctx, source)
+}
+
+type GitHubAccess struct {
+	Token        string
+	Proxy        string
+	ProxyPrivate bool
+}
+
+func GitHubProxyHosts() []string {
+	return []string{"gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "cdn.gh-proxy.org"}
+}
+
+// NormalizeGitHubProxy 接受节点域名或 HTTPS 根地址，配置统一保存域名。
+func NormalizeGitHubProxy(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return "", nil
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(value, "https://"), "/")
+	if !slices.Contains(GitHubProxyHosts(), host) {
+		return "", errors.New("githubProxy 需要填写支持的 GitHub 代理节点，或留空以直连")
+	}
+	return host, nil
+}
+
+func (access GitHubAccess) LoadSource(ctx context.Context, source string) ([]Rule, error) {
 	source = ResolveSource(source)
 	if !strings.Contains(source, "://") {
 		return loadRules(ctx, LocalFileSystem{ctx: ctx}, source)
@@ -31,8 +59,16 @@ func LoadSourceWithToken(ctx context.Context, source, token string) ([]Rule, err
 	if _, err := parseRepoURL(source); err != nil {
 		return nil, WithDiagnostic(err, "GitHub 规则来源无效")
 	}
-	token = gitHubToken(token)
-	github := &githubFS{ctx: ctx, token: token, client: &http.Client{Timeout: 30 * time.Second}}
+	proxy, err := NormalizeGitHubProxy(access.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	token := gitHubToken(access.Token)
+	github := &githubFS{ctx: ctx, token: token, proxy: proxy, client: &http.Client{Timeout: 30 * time.Second}}
+	// 有令牌但未授权私有代理时，先直连确认仓库是否公开。
+	if token != "" && !access.ProxyPrivate {
+		github.publicProxy, github.proxy = proxy, ""
+	}
 	rules, err := loadRules(ctx, github, source)
 	if err == nil {
 		return rules, nil
@@ -192,15 +228,17 @@ func validRepoComponent(s string) bool {
 }
 
 type githubFS struct {
-	ctx      context.Context
-	token    string
-	client   *http.Client
-	base     string
-	blobs    map[string]string
-	rawURL   string
-	repoURL  string
-	ref      string
-	readable bool
+	ctx         context.Context
+	token       string
+	proxy       string
+	publicProxy string
+	client      *http.Client
+	base        string
+	blobs       map[string]string
+	rawURL      string
+	repoURL     string
+	ref         string
+	readable    bool
 }
 
 // 将枚举出的单个文件重新交给同一加载器。查询参数区分含斜杠的引用与文件路径。
@@ -234,22 +272,30 @@ func (e *githubStatus) Unwrap() error {
 	return nil
 }
 func (g *githubFS) get(endpoint, accept string) (*http.Response, error) {
+	upstream, err := url.Parse(endpoint)
+	if err != nil || upstream.Scheme != "https" || upstream.User != nil || hasTokenParameter(upstream.Query()) ||
+		(upstream.Host != "api.github.com" && upstream.Host != "raw.githubusercontent.com") {
+		return nil, errors.New("GitHub 请求来源无效")
+	}
+	if g.proxy != "" {
+		endpoint = "https://" + g.proxy + "/" + endpoint
+	}
 	req, err := http.NewRequestWithContext(g.ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, errors.New("GitHub 请求地址无效")
 	}
 	req.Header.Set("Accept", accept)
-	if req.URL.Scheme != "https" || req.URL.User != nil || hasTokenParameter(req.URL.Query()) ||
-		(req.URL.Host != "api.github.com" && req.URL.Host != "raw.githubusercontent.com") {
-		return nil, errors.New("GitHub 请求来源无效")
-	}
-	if g.token != "" && req.URL.Host == "api.github.com" {
+	if g.token != "" && upstream.Host == "api.github.com" {
 		req.Header.Set("Authorization", "Bearer "+g.token)
 	}
 	// net/http 默认可能将认证头转发给同域的子域名。仅跟随同一 HTTPS 来源的跳转。
 	client := *g.client
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || next.URL.Scheme != "https" || containsCredential(next.URL, g.token) || !strings.EqualFold(next.URL.Host, req.URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		// 同一代理节点还服务于其他上游，跳转必须保留原始 GitHub 来源。
+		if g.proxy != "" && !strings.HasPrefix(next.URL.EscapedPath(), "/https://"+upstream.Host+"/") {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -277,7 +323,7 @@ func (g *githubFS) get(endpoint, accept string) (*http.Response, error) {
 			details.Message = "认证失败，请检查 GitHub Token 是否正确、是否已过期"
 		case http.StatusForbidden:
 			details.Message = "访问被拒绝，请检查 GitHub Token 对该仓库的 Contents 读取权限"
-			if req.URL.Path == "/user" {
+			if upstream.Host == "api.github.com" && upstream.Path == "/user" {
 				details.Message = "无法读取当前用户，请检查 GitHub Token 的类型和授权"
 			}
 		case http.StatusNotFound:
@@ -286,7 +332,7 @@ func (g *githubFS) get(endpoint, accept string) (*http.Response, error) {
 		if res.StatusCode >= 300 && res.StatusCode < 400 {
 			details.Message = "GitHub 重定向被拒绝"
 		}
-		if req.URL.Host == "api.github.com" && rateLimited {
+		if upstream.Host == "api.github.com" && rateLimited {
 			details.Message = "GitHub API 请求已限流。"
 			if g.token == "" {
 				details.Message += "可使用 blob 或 raw 单文件链接。"
@@ -495,15 +541,27 @@ func (g *githubFS) RuleFiles(source string) ([]string, error) {
 		r.owner = user.Login
 	}
 	g.rawURL, g.ref, g.readable = "", "", false
+	repoPath := url.PathEscape(r.owner) + "/" + url.PathEscape(r.repo)
+	g.repoURL = "https://github.com/" + repoPath
+	g.base = "https://api.github.com/repos/" + repoPath
+	if g.publicProxy != "" {
+		var repo struct {
+			Private    *bool
+			Visibility string
+		}
+		_, err := g.getJSON(g.base, &repo)
+		// 仅明确公开的仓库可交给匿名代理。组织内部仓库及无法确认时继续直连。
+		if err == nil && (repo.Private == nil || !*repo.Private) &&
+			(repo.Visibility == "public" || repo.Visibility == "" && repo.Private != nil) {
+			g.proxy, g.token = g.publicProxy, ""
+		}
+	}
 	if g.token == "" {
 		g.rawURL = r.rawURL
 	}
 	if g.rawURL != "" {
 		return []string{g.rawURL}, nil
 	}
-	repoPath := url.PathEscape(r.owner) + "/" + url.PathEscape(r.repo)
-	g.repoURL = "https://github.com/" + repoPath
-	g.base = "https://api.github.com/repos/" + repoPath
 	sha, subpath, err := g.resolve(r)
 	if err != nil {
 		return nil, err
@@ -551,6 +609,17 @@ func (g *githubFS) ReadFile(name string) ([]byte, error) {
 			return nil, fmt.Errorf("未列出的 GitHub 文件 %s", name)
 		}
 		endpoint = g.base + "/git/blobs/" + url.PathEscape(sha)
+		if g.proxy != "" {
+			// 部分代理会忽略 raw Accept，显式读取 Git Blob 的 JSON 表示。
+			var blob struct{ Encoding, Content string }
+			if _, err := g.getJSON(endpoint, &blob); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			if blob.Encoding != "base64" {
+				return nil, errors.New("GitHub 文件编码无效")
+			}
+			return base64.StdEncoding.DecodeString(blob.Content)
+		}
 		accept = "application/vnd.github.raw+json"
 	} else if name != endpoint {
 		return nil, fmt.Errorf("未列出的 GitHub 文件 %s", name)

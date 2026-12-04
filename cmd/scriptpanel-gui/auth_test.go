@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,17 +51,18 @@ func TestPrivateRuleRetriesOnceAndOnlySavesOnSuccess(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "")
 	const entered = "synthetic-user-token"
 	for _, tc := range []struct {
-		name          string
-		save, success bool
+		name, proxy            string
+		save, success, private bool
 	}{
-		{"once", false, true},
-		{"saved", true, true},
-		{"rejected", true, false},
+		{"once", "gh-proxy.org", false, true, false},
+		{"saved", "", true, true, false},
+		{"explicit-private-proxy", "v6.gh-proxy.org", true, true, true},
+		{"rejected", "", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "scriptpanel.json")
-			const initial = `{"lang":"en"}`
+			initial := fmt.Sprintf(`{"lang":"en","githubProxy":%q,"githubProxyPrivate":%t}`, tc.proxy, tc.private)
 			if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +94,14 @@ func TestPrivateRuleRetriesOnceAndOnlySavesOnSuccess(t *testing.T) {
 			old := http.DefaultTransport
 			defer func() { http.DefaultTransport = old }()
 			http.DefaultTransport = tokenRetryTransport(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host != "api.github.com" {
+				expectedHost := "api.github.com"
+				if tc.proxy != "" && (tc.private || req.Header.Get("Authorization") == "") {
+					expectedHost = tc.proxy
+					if !strings.HasPrefix(req.URL.Path, "/https://api.github.com/repos/team/project/") {
+						return nil, fmt.Errorf("代理未保留 API 路径")
+					}
+				}
+				if req.URL.Host != expectedHost {
 					return nil, fmt.Errorf("unexpected fixture host: %s", req.URL.Host)
 				}
 				code := 200
@@ -105,13 +114,18 @@ func TestPrivateRuleRetriesOnceAndOnlySavesOnSuccess(t *testing.T) {
 						code, body = 401, `{}`
 						break
 					}
-					switch req.URL.Path {
+					switch strings.TrimPrefix(req.URL.Path, "/https://api.github.com") {
+					case "/repos/team/project":
+						body = `{"private":true,"visibility":"private"}`
 					case "/repos/team/project/commits":
 						body = `[{"commit":{"tree":{"sha":"root"}}}]`
 					case "/repos/team/project/git/trees/root":
 						body = `{"tree":[{"path":"private.yaml","mode":"100644","type":"blob","sha":"item"}]}`
 					case "/repos/team/project/git/blobs/item":
 						body = "id: private\nfunctions: []"
+						if tc.private {
+							body = fmt.Sprintf(`{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
+						}
 					default:
 						return nil, fmt.Errorf("unexpected fixture request: %s", req.URL.Path)
 					}

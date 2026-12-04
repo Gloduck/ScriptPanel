@@ -80,11 +80,41 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 
 	test.Tap(open)
 	panel = w.Canvas().Overlays().Top()
-	level := requirePickerControl(t, panel, func(*widget.Select) bool { return true })
+	level := requirePickerControl(t, panel, func(s *widget.Select) bool { return slices.Contains(s.Options, "info") })
 	if !slices.Equal(level.Options, []string{"debug", "info", "warn", "error", "off"}) || level.Selected != "info" {
 		t.Fatalf("日志等级 %v，缺省值 %q", level.Options, level.Selected)
 	}
 	level.SetSelected("warn")
+	proxy := requirePickerControl(t, panel, func(s *widget.Select) bool { return slices.Contains(s.Options, "Main IPv4 (gh-proxy.org)") })
+	nodes := []string{"Main IPv4 (gh-proxy.org)", "Optimized IPv4 (v4.gh-proxy.org)", "Optimized IPv4/IPv6 (v6.gh-proxy.org)", "Self-hosted IPv4 (cdn.gh-proxy.org)"}
+	if len(proxy.Options) != len(nodes)+1 || proxy.Selected == "" || slices.Contains(nodes, proxy.Selected) {
+		t.Fatalf("代理选项或默认值有误：%v，%q", proxy.Options, proxy.Selected)
+	}
+	for _, node := range nodes {
+		if !slices.Contains(proxy.Options, node) {
+			t.Fatalf("缺少加速节点 %q", node)
+		}
+	}
+	off := proxy.Selected
+	proxy.SetSelected(nodes[0])
+	private := requirePickerControl(t, panel, func(c *widget.Check) bool { return true })
+	if private.Checked {
+		t.Fatal("私有仓库代理不应默认开启")
+	}
+	private.SetChecked(true)
+	proxy.SetSelected(nodes[1])
+	if !private.Checked || private.Disabled() {
+		t.Fatal("切换节点后应保留私有仓库代理设置")
+	}
+	proxy.SetSelected(off)
+	if private.Checked || !private.Disabled() {
+		t.Fatal("关闭代理应取消并禁用私有仓库代理")
+	}
+	proxy.SetSelected("Self-hosted IPv4 (cdn.gh-proxy.org)")
+	if private.Checked || private.Disabled() {
+		t.Fatal("重新选择节点后应允许重新授权私有仓库代理")
+	}
+	private.SetChecked(true)
 	token := requirePickerControl(t, panel, func(e *widget.Entry) bool { return e.Password })
 	if token.Text != "initial-test-token" {
 		t.Fatal("已存令牌未在密码框中回显")
@@ -122,7 +152,7 @@ func TestSettingsDialogSaveAndCancel(t *testing.T) {
 	if data, err := os.ReadFile(userConfig); err != nil || string(data) != initialConfig {
 		t.Fatalf("保存修改了用户配置：%q, %v", data, err)
 	}
-	if err != nil || w.Canvas().Overlays().Top() != nil || cfg.LogLevel != "warn" || cfg.Lang != "en" || cfg.GitHubToken != "new-test-token" || d.cfg.GitHubToken != cfg.GitHubToken || desktopLog.Enabled(logging.Info) || !desktopLog.Enabled(logging.Warn) {
+	if err != nil || w.Canvas().Overlays().Top() != nil || !cfg.GitHubProxyPrivate || !d.cfg.GitHubProxyPrivate || cfg.GitHubProxy != "cdn.gh-proxy.org" || d.cfg.GitHubProxy != cfg.GitHubProxy || cfg.LogLevel != "warn" || cfg.Lang != "en" || cfg.GitHubToken != "new-test-token" || d.cfg.GitHubToken != cfg.GitHubToken || desktopLog.Enabled(logging.Info) || !desktopLog.Enabled(logging.Warn) {
 		t.Fatalf("设置没有保存或生效，错误 %v", err)
 	}
 	if len(d.sourceButtons.Objects) != 2 || len(d.rules) != 0 || d.cancelSource != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"flag"
 	"fmt"
 	"io"
@@ -16,14 +17,31 @@ import (
 type privateRepoTransport struct{}
 
 func (privateRepoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodGet || r.URL.Scheme != "https" || r.URL.Host != "api.github.com" {
+	if r.URL.String() == "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/example-owner/test-private-rules/main/first.yaml" && r.Header.Get("Authorization") == "" {
+		body := "id: first\ntitle: {zh: 私有规则}\nfunctions: [{id: inspect, title: 查看, steps: []}]"
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	}
+	host := "api.github.com"
+	path := r.URL.RequestURI()
+	usePrivateProxy := os.Getenv("SCRIPTPANEL_TEST_EXPECT_PRIVATE_PROXY") == "1"
+	if usePrivateProxy {
+		host = "cdn.gh-proxy.org"
+		var ok bool
+		path, ok = strings.CutPrefix(path, "/https://api.github.com")
+		if !ok {
+			return nil, fmt.Errorf("代理中的 GitHub API 地址有误")
+		}
+	}
+	if r.Method != http.MethodGet || r.URL.Scheme != "https" || r.URL.Host != host {
 		return nil, fmt.Errorf("请求超出模拟 GitHub API 范围")
 	}
 	if r.Header.Get("Authorization") != "Bearer test-private-access" {
 		return nil, fmt.Errorf("私库请求缺少指定的测试令牌")
 	}
 	var body string
-	switch r.URL.RequestURI() {
+	switch path {
+	case "/repos/example-owner/test-private-rules":
+		body = `{"private":true,"visibility":"private"}`
 	case "/user":
 		body = `{"login":"example-owner"}`
 	case "/repos/example-owner/test-private-rules/commits?per_page=1",
@@ -34,11 +52,14 @@ func (privateRepoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"tree":[{"type":"blob","mode":"100644","path":"first.yaml","sha":"first"},{"type":"blob","mode":"100644","path":"second.yml","sha":"second"}]}`
 	case "/repos/example-owner/test-private-rules/git/blobs/first",
 		"/repos/example-owner/test-private-rules/git/blobs/second":
-		if r.Header.Get("Accept") != "application/vnd.github.raw+json" {
+		if !usePrivateProxy && r.Header.Get("Accept") != "application/vnd.github.raw+json" {
 			return nil, fmt.Errorf("未请求原始规则正文")
 		}
 		id := filepath.Base(r.URL.Path)
 		body = "id: " + id + "\ntitle: {zh: 私有规则, en: Private rule}\nfunctions: [{id: inspect, title: 查看, steps: []}]"
+		if usePrivateProxy {
+			body = fmt.Sprintf(`{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
+		}
 	default:
 		return nil, fmt.Errorf("意外的 API 路径 %s", r.URL.Path)
 	}
@@ -83,10 +104,17 @@ func TestPrivateGitHubCLI(t *testing.T) {
 		{"config-owner-repo", "example-owner/test-private-rules", "", "test-private-access", "", false},
 		{"config-repo", "test-private-rules", "", "", "test-private-access", false},
 		{"single-blob", "", "https://github.com/example-owner/test-private-rules/blob/main/first.yaml", "", "test-private-access", true},
+		{"private-proxy", "test-private-rules", "", "test-private-access", "", false},
+		{"proxy-single", "", "https://github.com/example-owner/test-private-rules/blob/main/first.yaml", "", "", true},
 		{"single-raw", "", "https://raw.githubusercontent.com/example-owner/test-private-rules/main/first.yaml", "test-private-access", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := fmt.Sprintf(`{"githubRepository":%q,"lang":"zh"}`, tc.config)
+			proxy := ""
+			privateProxy := tc.name == "private-proxy"
+			if tc.name == "proxy-single" || tc.name == "config-owner-repo" || privateProxy {
+				proxy = "cdn.gh-proxy.org"
+			}
+			cfg := fmt.Sprintf(`{"githubRepository":%q,"githubProxy":%q,"githubProxyPrivate":%t,"lang":"zh"}`, tc.config, proxy, privateProxy)
 			if err := os.WriteFile(filepath.Join(binDir, "scriptpanel.json"), []byte(cfg), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -97,6 +125,9 @@ func TestPrivateGitHubCLI(t *testing.T) {
 			cmd := exec.Command(bin, args...)
 			cmd.Dir = t.TempDir()
 			cmd.Env = append(os.Environ(), child+"=1", "GH_TOKEN="+tc.ghToken, "GITHUB_TOKEN="+tc.githubToken)
+			if privateProxy {
+				cmd.Env = append(cmd.Env, "SCRIPTPANEL_TEST_EXPECT_PRIVATE_PROXY=1")
+			}
 			output, err := cmd.CombinedOutput()
 			log := string(output)
 			if strings.Contains(log, "test-private-access") || strings.Contains(log, "unused-fallback") {

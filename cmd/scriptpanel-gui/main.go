@@ -294,8 +294,9 @@ func (d *desktop) startLoad(source, token string, prompt, saveToken bool) {
 	d.authorize.Hide()
 	d.stopLoading.Show()
 	setLabel(d.sourceStatus, d.tr("正在读取规则…", "Loading rules…"))
+	access := engine.GitHubAccess{Token: token, Proxy: d.cfg.GitHubProxy, ProxyPrivate: d.cfg.GitHubProxyPrivate}
 	go func() {
-		result := engine.LoadSources(ctx, []string{source}, token)
+		result := access.LoadSources(ctx, []string{source})
 		if ctx.Err() != nil {
 			return
 		}

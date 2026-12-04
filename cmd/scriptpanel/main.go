@@ -297,7 +297,8 @@ func execute(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	loaded := engine.LoadSources(ctx, sources, opts.GitHubToken)
+	access := engine.GitHubAccess{Token: opts.GitHubToken, Proxy: opts.GitHubProxy, ProxyPrivate: opts.GitHubProxyPrivate}
+	loaded := access.LoadSources(ctx, sources)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

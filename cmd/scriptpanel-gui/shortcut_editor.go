@@ -260,8 +260,9 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		save.Disable()
 		closeButton.Disable()
 		setLabel(status, d.tr("正在保存…", "Saving…"))
+		access := engine.GitHubAccess{Token: token, Proxy: d.cfg.GitHubProxy, ProxyPrivate: d.cfg.GitHubProxyPrivate}
 		go func() {
-			result, err := d.installShortcut(ctx, manager, entry, loadRule, choice, token)
+			result, err := d.installShortcut(ctx, manager, entry, loadRule, choice, access)
 			fyne.Do(func() {
 				if ctx.Err() != nil || d.closing {
 					return
@@ -310,9 +311,9 @@ type shortcutIconChoice struct {
 	fallback bool
 }
 
-func (d *desktop) installShortcut(ctx context.Context, manager *shortcut.Manager, entry shortcut.Entry, loadRule bool, icon shortcutIconChoice, token string) (installedShortcut, error) {
+func (d *desktop) installShortcut(ctx context.Context, manager *shortcut.Manager, entry shortcut.Entry, loadRule bool, icon shortcutIconChoice, access engine.GitHubAccess) (installedShortcut, error) {
 	if loadRule {
-		rules, err := engine.LoadSourceWithToken(ctx, entry.Source, token)
+		rules, err := access.LoadSource(ctx, entry.Source)
 		if err != nil {
 			return installedShortcut{}, err
 		}

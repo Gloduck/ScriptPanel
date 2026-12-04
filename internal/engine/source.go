@@ -32,13 +32,17 @@ func (e *sourceIssue) DiagnosticText() string { return e.Error() }
 func (e *sourceIssue) Unwrap() error          { return e.err }
 
 func LoadSources(ctx context.Context, sources []string, token string) SourceLoad {
+	return (GitHubAccess{Token: token}).LoadSources(ctx, sources)
+}
+
+func (access GitHubAccess) LoadSources(ctx context.Context, sources []string) SourceLoad {
 	var result SourceLoad
 	seen := make(map[string]bool)
 	for index, source := range sources {
 		if ctx.Err() != nil {
 			break
 		}
-		rules, err := LoadSourceWithToken(ctx, source, token)
+		rules, err := access.LoadSource(ctx, source)
 		if err != nil {
 			result.Issues = append(result.Issues, &sourceIssue{index + 1, err})
 			continue
