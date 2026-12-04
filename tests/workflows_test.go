@@ -799,3 +799,28 @@ func TestYAMLRebindsHandwrittenJavaPath(t *testing.T) {
 		})
 	}
 }
+
+func TestEndpointCollectionWorkflow(t *testing.T) {
+	f := setup(t)
+	log := f.run(`      - {id: lines, value: [" ::1 ", "localhost:8080", " ::1 ", "invalid host"]}
+      - {id: endpoints, value: {expr: 'distinct(filter(map(steps.lines, line, parseEndpoint(trim(line))), entry, entry != null))'}}
+      - {id: hosts, value: {expr: 'map(steps.endpoints, entry, entry.host)'}}
+      - id: done
+        when: {expr: 'all(steps.hosts, host, trim(host) == host) && any(steps.endpoints, ep, ep.port == 8080) && first(steps.endpoints).kind == "ipv6" && last(steps.endpoints, ep, ep.port != null).kind == "hostname"'}
+        finish: {result: success, message: {expr: 'toJson(steps.hosts)'}}
+      - {id: unexpected, finish: {result: failed, message: unexpected}}`, true)
+	if !strings.Contains(log, `["::1","localhost"]`) {
+		t.Fatal(log)
+	}
+}
+
+func TestTextAndNumericConversionWorkflow(t *testing.T) {
+	f := setup(t)
+	log := f.run(`      - {id: domains, value: ["EXAMPLE.org", "example.ORG", "Api.EXAMPLE.org"]}
+      - {id: names, value: {expr: 'distinct(map(steps.domains, domain, toLower(domain)))'}}
+      - {id: port, value: {expr: 'toString(toNumber(" 00443 "))'}}
+      - {id: done, finish: {result: success, message: {expr: 'concat(join(steps.names, ","), ":", steps.port, " / ", toUpper(convertBase(steps.port, 10, 16)))'}}}`, true)
+	if !strings.Contains(log, "example.org,api.example.org:443 / 1BB") {
+		t.Fatal(log)
+	}
+}

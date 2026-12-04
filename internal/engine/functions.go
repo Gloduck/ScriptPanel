@@ -12,7 +12,9 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/encoding/htmlindex"
+	"golang.org/x/text/language"
 )
 
 type builtin struct {
@@ -29,7 +31,7 @@ func (b builtin) Evaluate(args []Thunk) (any, error) {
 	return b.call(args)
 }
 func registerBuiltins(e *Expressions) {
-	e.functions["filter"] = e.filter
+	e.registerListExpressions()
 	register := func(name string, min, max int, fn func([]any) (any, error)) {
 		e.Register(builtin{name, min, max, func(args []Thunk) (any, error) {
 			values := make([]any, len(args))
@@ -77,6 +79,12 @@ func registerBuiltins(e *Expressions) {
 		}
 		return a[1]()
 	}})
+	stringsFn("trim", 1, 1, func(a []string) (any, error) { return strings.TrimSpace(a[0]), nil })
+	stringsFn("toLower", 1, 1, func(a []string) (any, error) { return cases.Lower(language.Und).String(a[0]), nil })
+	stringsFn("toUpper", 1, 1, func(a []string) (any, error) { return cases.Upper(language.Und).String(a[0]), nil })
+	stringsFn("toNumber", 1, 1, func(a []string) (any, error) { return parseDecimal(a[0]) })
+	register("toString", 1, 1, func(a []any) (any, error) { return formatNumber(a[0]) })
+	register("convertBase", 3, 3, convertBase)
 	stringsFn("concat", 2, -1, func(a []string) (any, error) { return strings.Join(a, ""), nil })
 	register("join", 2, 2, func(a []any) (any, error) {
 		items, err := stringList(a[0])
@@ -108,6 +116,7 @@ func registerBuiltins(e *Expressions) {
 		}
 		return []any{a[0]}, nil
 	})
+	register("distinct", 1, 1, distinctList)
 	register("sort", 1, 3, sortList)
 	stringsFn("stringLength", 1, 1, func(a []string) (any, error) { return utf8.RuneCountInString(a[0]), nil })
 	register("listLength", 1, 1, func(a []any) (any, error) {
@@ -116,6 +125,14 @@ func registerBuiltins(e *Expressions) {
 			return nil, fmt.Errorf("listLength 需要列表")
 		}
 		return len(l), nil
+	})
+	stringsFn("parseEndpoint", 1, 1, func(a []string) (any, error) { return parseEndpoint(a[0]), nil })
+	register("toJson", 1, 1, func(a []any) (any, error) {
+		data, err := json.Marshal(a[0])
+		if err != nil {
+			return nil, fmt.Errorf("toJson: %w", err)
+		}
+		return string(data), nil
 	})
 	register("parseJson", 1, 1, func(a []any) (any, error) {
 		var data []byte

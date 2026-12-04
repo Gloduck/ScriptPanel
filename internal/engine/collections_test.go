@@ -223,3 +223,136 @@ func TestTypeOf(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectionHelperExpressions(t *testing.T) {
+	e := NewExpressions()
+	obj := map[string]any{"v": 1}
+	steps := map[string]any{
+		"mixed": []any{1, "1", json.Number("1.0"), obj, map[string]any{"v": json.Number("1")}, []int{1}, []int{1}},
+		"words": []string{"x", "y"}, "empty": []any{},
+		"json": map[string]any{"q": "\"\n", "n": json.Number("9007199254740993")},
+	}
+	for _, tc := range []struct {
+		expr string
+		want any
+	}{
+		{"trim('　 a b　 ')", "a b"},
+		{"distinct(steps.mixed)", []any{1, "1", obj, []int{1}}},
+		{"map(steps.words, x, map(steps.words, y, concat(x,y)))", []any{[]any{"xx", "xy"}, []any{"yx", "yy"}}},
+		{"map(steps.words, x, concat(first(map(steps.words, x, x)),x))", []any{"xx", "xy"}},
+		{"all(steps.words, x, if(x == 'x', false, parseJson('!')))", false},
+		{"any(steps.words, x, if(x == 'x', true, parseJson('!')))", true},
+		{"first(steps.words, x, if(x == 'x', true, parseJson('!')))", "x"},
+		{"last(steps.words, x, if(x == 'y', true, parseJson('!')))", "y"},
+		{"all(steps.empty, x, parseJson('!'))", true},
+		{"any(steps.empty, x, parseJson('!'))", false},
+		{"map(steps.empty, x, parseJson('!'))", []any{}},
+		{"distinct(steps.empty)", []any{}},
+		{"first(steps.words)", "x"}, {"last(steps.words)", "y"},
+		{"first(steps.empty)", nil}, {"last(steps.empty)", nil},
+		{"first(steps.words, x, false)", nil}, {"last(steps.words, x, false)", nil},
+		{"parseJson(toJson(steps.json))", steps["json"]}, {"toJson(null)", "null"},
+		{`toJson(encodeText("abc","UTF-8"))`, `"YWJj"`},
+	} {
+		got, err := e.Eval(tc.expr, steps)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s 得到 %#v，预期 %#v，错误 %v", tc.expr, got, tc.want, err)
+		}
+	}
+	for _, expr := range []string{
+		"trim(null)", "trim('a','b')", "map(steps.words, 'x', 1)", "map(steps.words, steps, 1)",
+		"map(steps.words, x, x) == x", "map(null,x,x)", "distinct('x')", "distinct()",
+		"all(steps.words,x,x)", "any(steps.words,x,null)", "first(steps.words,x)",
+		"last(steps.words,x,1)", "first(steps.words,x,null)", "last('abc')",
+		"toJson()", "toJson(1,2)", "parseEndpoint(1)", "parseEndpoint()", "parseEndpoint('x','y')",
+	} {
+		if _, err := e.Eval(expr, steps); err == nil {
+			t.Errorf("接受了无效表达式 %s", expr)
+		}
+	}
+}
+
+func TestParseEndpointExpressions(t *testing.T) {
+	e := NewExpressions()
+	for _, tc := range []struct {
+		text, want string
+	}{
+		{"127.0.0.1", `{"kind":"ipv4","host":"127.0.0.1","port":null}`},
+		{"192.0.2.1:0", `{"kind":"ipv4","host":"192.0.2.1","port":0}`},
+		{"api.example.org:65535", `{"kind":"hostname","host":"api.example.org","port":65535}`},
+		{"Server.Example.", `{"kind":"hostname","host":"Server.Example.","port":null}`},
+		{"[2001:DB8::A]", `{"kind":"ipv6","host":"2001:DB8::A","port":null}`},
+		{"localhost", `{"kind":"hostname","host":"localhost","port":null}`},
+		{"[2001:db8::1]:443", `{"kind":"ipv6","host":"2001:db8::1","port":443}`},
+		{"2001:db8::1:443", `{"kind":"ipv6","host":"2001:db8::1:443","port":null}`},
+	} {
+		ok, err := e.Eval("parseEndpoint(steps.text) == parseJson(steps.want)", map[string]any{"text": tc.text, "want": tc.want})
+		if err != nil || ok != true {
+			t.Errorf("%q 预期 %s，错误 %v", tc.text, tc.want, err)
+		}
+	}
+	for _, text := range []string{"", " host", "host ", "host:", "host:65536", "host:-1", "host:http", "256.1.1.1", "192.0.2.999:80", "[fe80::1%eth0]:80", "[::1", "[localhost]:80", "http://host:123", "a b"} {
+		got, err := e.Eval("parseEndpoint(steps.text)", map[string]any{"text": text})
+		if err != nil || got != nil {
+			t.Errorf("%q 得到 %#v，错误 %v", text, got, err)
+		}
+	}
+}
+
+func TestTextAndNumericConversions(t *testing.T) {
+	e := NewExpressions()
+	steps := map[string]any{
+		"signed": int32(-65), "unsigned": uint64(18446744073709551615),
+		"single": float32(1.25), "double": float64(-0.125),
+		"json": json.Number("9007199254740993"),
+	}
+	for _, tc := range []struct {
+		expr string
+		want any
+	}{
+		{"toLower(' ÄΩБ中 Z  ')", " äωб中 z  "},
+		{"toUpper(' äωб中 z  ')", " ÄΩБ中 Z  "},
+		{"toLower('')", ""}, {"toUpper('')", ""},
+		{"typeOf(toNumber('0'))", "number"},
+		{"toNumber('　+0017　') == 17", true},
+		{"toNumber('-001.25') == -1.25", true},
+		{"toNumber('1.25e2') == 125", true},
+		{"toNumber('.5') == 0.5", true}, {"toNumber('1.') == 1", true},
+		{"toNumber('9007199254740993') == steps.json", true},
+		{"toNumber('9007199254740993') != toNumber('9007199254740992')", true},
+		{"toString(steps.json)", "9007199254740993"},
+		{"toString(steps.signed)", "-65"},
+		{"toString(steps.unsigned)", "18446744073709551615"},
+		{"toString(steps.single)", "1.25"}, {"toString(steps.double)", "-0.125"},
+		{"toString(0)", "0"},
+		{"convertBase('-FF',16,10)", "-255"},
+		{"convertBase('+0010',10,16)", "a"}, {"convertBase('-000',36,2)", "0"},
+		{"convertBase('101011',2,36)", "17"},
+		{"convertBase('Z',36,2)", "100011"},
+		{"convertBase('0',2,36)", "0"},
+		{"convertBase('18446744073709551616',10,16)", "10000000000000000"},
+		{"convertBase('1ffffffffffffffff',16,10)", "36893488147419103231"},
+	} {
+		got, err := e.Eval(tc.expr, steps)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s 得到 %#v，预期 %#v，错误 %v", tc.expr, got, tc.want, err)
+		}
+	}
+	for _, expr := range []string{
+		"toLower()", "toUpper(null)", "toLower(1)", "toUpper('a','b')",
+		"toNumber()", "toNumber(12)", "toNumber(null)", "toNumber('')", "toNumber(' ')",
+		"toNumber('+')", "toNumber('12x')", "toNumber('0x10')", "toNumber('1_000')",
+		"toNumber('NaN')", "toNumber('Infinity')", "toNumber('1.2.3')",
+		"toString()", "toString('4')", "toString(true)", "toString(null)",
+		"toString(parseJson('[]'))", "toString(parseJson('{}'))",
+		"convertBase('2',2,10)", "convertBase('x',16,10)", "convertBase('1.2',10,2)",
+		"convertBase('',10,2)", "convertBase('-',10,2)", "convertBase('10',1,10)",
+		"convertBase('10',10,37)", "convertBase('10',2.5,8)", "convertBase('10',2,'8')",
+		"convertBase(' 10',10,2)", "convertBase('0xff',16,10)", "convertBase('1_0',10,2)",
+		"convertBase(10,10,2)", "convertBase('10',2)",
+	} {
+		if _, err := e.Eval(expr, steps); err == nil {
+			t.Errorf("接受了无效表达式 %s", expr)
+		}
+	}
+}

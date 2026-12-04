@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
-	"maps"
 	"math"
 	"math/big"
 	"reflect"
@@ -264,49 +263,6 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 		return f(n.Args, scope)
 	}
 	return nil, fmt.Errorf("不支持的表达式 %T", node)
-}
-
-// 第二个参数是声明，第三个参数在逐项绑定后的作用域中求值。
-func (e *Expressions) filter(args []ast.Expr, scope expressionScope) (any, error) {
-	if len(args) != 3 {
-		return nil, fmt.Errorf("filter 需要列表、变量名和条件表达式")
-	}
-	binding, ok := args[1].(*ast.Ident)
-	if !ok {
-		return nil, fmt.Errorf("filter 的第二个参数必须是变量名")
-	}
-	name := realName(binding.Name)
-	switch name {
-	case "steps", "inputs", "true", "false", "null":
-		return nil, fmt.Errorf("filter 不能绑定保留名称 %s", name)
-	}
-	source, err := e.eval(args[0], scope)
-	if err != nil {
-		return nil, err
-	}
-	list, ok := asList(source)
-	if !ok {
-		return nil, fmt.Errorf("filter 需要列表")
-	}
-	outer := scope.locals
-	scope.locals = make(map[string]any, len(outer)+1)
-	maps.Copy(scope.locals, outer)
-	result := make([]any, 0, len(list))
-	for i, item := range list {
-		scope.locals[name] = item
-		predicate, err := e.eval(args[2], scope)
-		if err != nil {
-			return nil, fmt.Errorf("filter 第 %d 项: %w", i+1, err)
-		}
-		keep, ok := predicate.(bool)
-		if !ok {
-			return nil, fmt.Errorf("filter 第 %d 项的条件需要布尔值", i+1)
-		}
-		if keep {
-			result = append(result, item)
-		}
-	}
-	return result, nil
 }
 
 func valueType(value any) (string, error) {
