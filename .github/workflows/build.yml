@@ -25,14 +25,8 @@ jobs:
           target_os=$(go env GOOS)
           if [[ "$target_os" == darwin ]]; then target_os=macos; fi
           out_dir="dist/$target_os-$(go env GOARCH)"
-          mkdir -p "$out_dir"
+          bash scripts/build_scriptpanel.sh --output-dir "$out_dir"
           suffix=$(go env GOEXE)
-          gui_flags="-s -w"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            gui_flags="$gui_flags -H=windowsgui"
-          fi
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$out_dir/scriptpanel$suffix" ./cmd/scriptpanel
-          go build -trimpath -ldflags="$gui_flags" -o "$out_dir/scriptpanel-gui$suffix" ./cmd/scriptpanel-gui
           cp scriptpanel.json "$out_dir/"
           files=("scriptpanel$suffix" "scriptpanel-gui$suffix" scriptpanel.json)
           if [[ "$target_os" == macos ]]; then

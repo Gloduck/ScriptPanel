@@ -5,7 +5,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-RUN mkdir -p /out && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/scriptpanel ./cmd/scriptpanel && go build -trimpath -ldflags="-s -w" -o /out/scriptpanel-gui ./cmd/scriptpanel-gui
+COPY scripts/build_scriptpanel.sh ./scripts/
+RUN bash scripts/build_scriptpanel.sh --output-dir /out
 
 FROM scratch AS binaries
 COPY --from=build /out/ /
