@@ -188,3 +188,39 @@ func TestGitHubProxyPublicWithSavedToken(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubRateLimitReportsActualRoute(t *testing.T) {
+	const proxy = "v4.gh-proxy.org"
+	for _, tc := range []struct {
+		name, metadata, route string
+	}{
+		{"private", `{"private":true}`, "direct"},
+		{"public", `{"private":false}`, "proxy " + proxy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/repos/private-owner/private-repo" {
+					return mockResponse(200, tc.metadata, ""), nil
+				}
+				res := mockResponse(403, `{"message":"secondary rate limit private-body"}`, "")
+				res.Header.Set("X-RateLimit-Reset", "1700000000")
+				res.Header.Set("Retry-After", "Tue, 14 Nov 2023 22:15:00 GMT")
+				return res, nil
+			})
+			result := (GitHubAccess{Token: "private-token", Proxy: proxy}).LoadSources(context.Background(),
+				[]string{"https://github.com/private-owner/private-repo?ref=private-ref"})
+			if len(result.Issues) != 1 || IsGitHubAuthError(result.Issues[0]) {
+				t.Fatalf("限流分类错误：%+v", result)
+			}
+			msg := DiagnosticTextForLocale(result.Issues[0], "en")
+			for _, expected := range []string{"HTTP 403", githubCommitsTarget, tc.route, "rate limit", "2023-11-14T22:13:20Z", "2023-11-14T22:15:00Z"} {
+				if !strings.Contains(msg, expected) {
+					t.Fatalf("诊断缺少 %q：%s", expected, msg)
+				}
+			}
+			if strings.Contains(msg, "private-") || tc.name == "private" && strings.Contains(msg, proxy) {
+				t.Fatalf("诊断包含私密内容或错误的节点：%s", msg)
+			}
+		})
+	}
+}

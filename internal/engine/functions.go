@@ -26,7 +26,7 @@ type builtin struct {
 func (b builtin) Name() string { return b.name }
 func (b builtin) Evaluate(args []Thunk) (any, error) {
 	if len(args) < b.min || (b.max >= 0 && len(args) > b.max) {
-		return nil, fmt.Errorf("%s 参数数量错误", b.name)
+		return nil, fmt.Errorf("%s: incorrect number of arguments", b.name)
 	}
 	return b.call(args)
 }
@@ -51,7 +51,7 @@ func registerBuiltins(e *Expressions) {
 			for i, x := range v {
 				s, ok := x.(string)
 				if !ok {
-					return nil, fmt.Errorf("%s 参数 %d 需要字符串", name, i+1)
+					return nil, fmt.Errorf("%s argument %d must be a string", name, i+1)
 				}
 				args[i] = s
 			}
@@ -65,7 +65,7 @@ func registerBuiltins(e *Expressions) {
 		}
 		b, ok := v.(bool)
 		if !ok {
-			return nil, fmt.Errorf("if 条件需要布尔值")
+			return nil, fmt.Errorf("if condition must be a boolean")
 		}
 		if b {
 			return a[1]()
@@ -93,7 +93,7 @@ func registerBuiltins(e *Expressions) {
 		}
 		separator, ok := a[1].(string)
 		if !ok {
-			return nil, fmt.Errorf("join 的分隔符需要字符串")
+			return nil, fmt.Errorf("join separator must be a string")
 		}
 		return strings.Join(items, separator), nil
 	})
@@ -122,7 +122,7 @@ func registerBuiltins(e *Expressions) {
 	register("listLength", 1, 1, func(a []any) (any, error) {
 		l, ok := asList(a[0])
 		if !ok {
-			return nil, fmt.Errorf("listLength 需要列表")
+			return nil, fmt.Errorf("listLength requires a list")
 		}
 		return len(l), nil
 	})
@@ -142,15 +142,15 @@ func registerBuiltins(e *Expressions) {
 		case []byte:
 			data = v
 		default:
-			return nil, fmt.Errorf("parseJson 需要文本或字节")
+			return nil, fmt.Errorf("parseJson requires text or bytes")
 		}
 		if !utf8.Valid(data) {
-			return nil, fmt.Errorf("JSON 需要 UTF-8")
+			return nil, fmt.Errorf("JSON must be UTF-8")
 		}
 		data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 		var value any
 		if !json.Valid(data) {
-			return nil, fmt.Errorf("无效 JSON")
+			return nil, fmt.Errorf("invalid JSON")
 		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.UseNumber()
@@ -164,7 +164,7 @@ func registerBuiltins(e *Expressions) {
 		data, ok := a[0].([]byte)
 		s, ok2 := a[1].(string)
 		if !ok || !ok2 {
-			return nil, fmt.Errorf("decodeText 需要字节与编码名称")
+			return nil, fmt.Errorf("decodeText requires bytes and an encoding name")
 		}
 		return DecodeText(data, s)
 	})
@@ -214,20 +214,20 @@ func regexExtract(args []any) (any, error) {
 	text, textOK := args[0].(string)
 	pattern, patternOK := args[1].(string)
 	if !textOK || !patternOK {
-		return nil, fmt.Errorf("regexExtract 的 text 和 pattern 必须是字符串")
+		return nil, fmt.Errorf("regexExtract text and pattern must be strings")
 	}
 	re, err := regexp.CompilePOSIX(pattern)
 	if err != nil {
-		return nil, fmt.Errorf("regexExtract 正则表达式无效: %w", err)
+		return nil, fmt.Errorf("invalid regexExtract pattern: %w", err)
 	}
 	group := 0
 	if len(args) == 3 {
 		n, ok := number(args[2])
 		if !ok || n < 0 || n != math.Trunc(n) {
-			return nil, fmt.Errorf("regexExtract 的 group 必须是非负整数")
+			return nil, fmt.Errorf("regexExtract group must be a nonnegative integer")
 		}
 		if n > float64(re.NumSubexp()) {
-			return nil, fmt.Errorf("regexExtract 的 group 超出范围 0..%d", re.NumSubexp())
+			return nil, fmt.Errorf("regexExtract group is outside the range 0..%d", re.NumSubexp())
 		}
 		group = int(n)
 	}
@@ -245,14 +245,14 @@ func platformWindows(s string) (bool, error) {
 	case "linux", "macos":
 		return false, nil
 	default:
-		return false, fmt.Errorf("未知平台 %s", s)
+		return false, fmt.Errorf("unknown platform %s", s)
 	}
 }
 
 func pathEquals(args []any) (any, error) {
 	platform, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("pathEquals 的平台需要字符串")
+		return nil, fmt.Errorf("pathEquals platform must be a string")
 	}
 	windows, err := platformWindows(platform)
 	if err != nil {
@@ -265,7 +265,7 @@ func pathEquals(args []any) (any, error) {
 		}
 		s, ok := value.(string)
 		if !ok {
-			return nil, fmt.Errorf("pathEquals 的路径需要字符串或 null")
+			return nil, fmt.Errorf("pathEquals paths must be strings or null")
 		}
 		if s != "" {
 			paths[i], _ = joinPath(platform, []string{s})
@@ -377,7 +377,7 @@ func charset(label string) string {
 }
 func EncodeText(text, label string) ([]byte, error) {
 	if !utf8.ValidString(text) {
-		return nil, fmt.Errorf("输入不是有效文本")
+		return nil, fmt.Errorf("input is not valid text")
 	}
 	switch charset(label) {
 	case "utf-8", "utf8":
@@ -390,7 +390,7 @@ func EncodeText(text, label string) ([]byte, error) {
 		out := make([]byte, 0, len(text))
 		for _, c := range text {
 			if c > limit {
-				return nil, fmt.Errorf("%q 无法用 %s 编码", c, label)
+				return nil, fmt.Errorf("%q cannot be encoded in %s", c, label)
 			}
 			out = append(out, byte(c))
 		}
@@ -412,7 +412,7 @@ func EncodeText(text, label string) ([]byte, error) {
 	}
 	enc, err := htmlindex.Get(label)
 	if err != nil || enc == nil {
-		return nil, fmt.Errorf("未知编码 %q", label)
+		return nil, fmt.Errorf("unknown encoding %q", label)
 	}
 	return enc.NewEncoder().Bytes([]byte(text))
 }
@@ -420,7 +420,7 @@ func DecodeText(data []byte, label string) (string, error) {
 	switch charset(label) {
 	case "utf-8", "utf8":
 		if !utf8.Valid(data) {
-			return "", fmt.Errorf("无效的 UTF-8 字节")
+			return "", fmt.Errorf("invalid UTF-8 bytes")
 		}
 		return string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})), nil
 	case "ascii", "us-ascii", "latin1", "latin-1", "iso-8859-1":
@@ -428,7 +428,7 @@ func DecodeText(data []byte, label string) (string, error) {
 		var out strings.Builder
 		for _, c := range data {
 			if seven && c > 127 {
-				return "", fmt.Errorf("无效的 ASCII 字节")
+				return "", fmt.Errorf("invalid ASCII bytes")
 			}
 			out.WriteRune(rune(c))
 		}
@@ -442,7 +442,7 @@ func DecodeText(data []byte, label string) (string, error) {
 			order = binary.BigEndian
 		}
 		if len(data)%2 != 0 {
-			return "", fmt.Errorf("UTF-16 字节数无效")
+			return "", fmt.Errorf("invalid UTF-16 byte count")
 		}
 		if len(data) >= 2 && order.Uint16(data) == 0xfeff {
 			data = data[2:]
@@ -457,7 +457,7 @@ func DecodeText(data []byte, label string) (string, error) {
 				continue
 			}
 			if c >= 0xdc00 || i+1 >= len(units) || units[i+1] < 0xdc00 || units[i+1] > 0xdfff {
-				return "", fmt.Errorf("无效 UTF-16 代理对")
+				return "", fmt.Errorf("invalid UTF-16 surrogate pair")
 			}
 			i++
 		}
@@ -465,7 +465,7 @@ func DecodeText(data []byte, label string) (string, error) {
 	}
 	enc, err := htmlindex.Get(label)
 	if err != nil || enc == nil {
-		return "", fmt.Errorf("未知编码 %q", label)
+		return "", fmt.Errorf("unknown encoding %q", label)
 	}
 	out, err := enc.NewDecoder().Bytes(data)
 	if err != nil {
@@ -474,7 +474,7 @@ func DecodeText(data []byte, label string) (string, error) {
 	if bytes.Contains(out, []byte(string(utf8.RuneError))) {
 		check, err := enc.NewEncoder().Bytes(out)
 		if err != nil || !bytes.Equal(check, data) {
-			return "", fmt.Errorf("无效的 %s 字节", label)
+			return "", fmt.Errorf("invalid %s bytes", label)
 		}
 	}
 	return string(out), nil

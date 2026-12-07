@@ -6,6 +6,8 @@ import (
 	"scriptpanel/internal/i18n"
 )
 
+var ErrPlatformRequired = shortcutMessage("shortcut.platform_required")
+
 // errors.Is/As 仍可访问底层系统错误，界面则按自己的语言格式化操作和路径。
 type messageError struct {
 	error

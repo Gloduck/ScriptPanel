@@ -43,7 +43,7 @@ func (p *Preferences) normalize() error {
 	p.GitHubRepository = strings.TrimSpace(p.GitHubRepository)
 	if p.GitHubRepository != "" {
 		if _, err := engine.GitHubSource(p.GitHubRepository); err != nil {
-			return fmt.Errorf("GitHub 仓库无效，请填写仓库名、所有者/仓库名或 GitHub HTTPS 链接，仓库名后可加 @分支或标签")
+			return fmt.Errorf("invalid GitHub repository: expected a repository name, owner/repo, or a GitHub HTTPS URL, optionally with @branch or @tag")
 		}
 	}
 	return nil
@@ -52,7 +52,7 @@ func (p *Preferences) normalize() error {
 // SavePreferences 把编辑过的设置写到软件旁，保留当前配置中的其他字段。
 func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
 	if cfg.sidecar == "" {
-		return Config{}, fmt.Errorf("没有软件旁配置的保存路径")
+		return Config{}, fmt.Errorf("missing configuration path beside the application")
 	}
 	if err := edited.normalize(); err != nil {
 		return Config{}, err

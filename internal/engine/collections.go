@@ -18,18 +18,18 @@ func (e *Expressions) registerListExpressions() {
 func (e *Expressions) evalListExpression(fn string, args []ast.Expr, scope expressionScope) (any, error) {
 	pick := fn == "first" || fn == "last"
 	if len(args) != 3 && !(pick && len(args) == 1) {
-		return nil, fmt.Errorf("%s 参数数量错误", fn)
+		return nil, fmt.Errorf("%s: incorrect number of arguments", fn)
 	}
 	var name string
 	if len(args) == 3 {
 		binding, ok := args[1].(*ast.Ident)
 		if !ok {
-			return nil, fmt.Errorf("%s 的第二个参数必须是变量名", fn)
+			return nil, fmt.Errorf("%s: the second argument must be a variable name", fn)
 		}
 		name = realName(binding.Name)
 		switch name {
 		case "steps", "inputs", "true", "false", "null":
-			return nil, fmt.Errorf("%s 不能绑定保留名称 %s", fn, name)
+			return nil, fmt.Errorf("%s cannot bind the reserved name %s", fn, name)
 		}
 	}
 	source, err := e.eval(args[0], scope)
@@ -38,7 +38,7 @@ func (e *Expressions) evalListExpression(fn string, args []ast.Expr, scope expre
 	}
 	list, ok := asList(source)
 	if !ok {
-		return nil, fmt.Errorf("%s 需要列表", fn)
+		return nil, fmt.Errorf("%s requires a list", fn)
 	}
 	items := slices.All(list)
 	if fn == "last" {
@@ -63,7 +63,7 @@ func (e *Expressions) evalListExpression(fn string, args []ast.Expr, scope expre
 		scope.locals[name] = item
 		value, err := e.eval(args[2], scope)
 		if err != nil {
-			return nil, fmt.Errorf("%s 第 %d 项: %w", fn, i+1, err)
+			return nil, fmt.Errorf("%s item %d: %w", fn, i+1, err)
 		}
 		if fn == "map" {
 			result = append(result, value)
@@ -71,7 +71,7 @@ func (e *Expressions) evalListExpression(fn string, args []ast.Expr, scope expre
 		}
 		match, ok := value.(bool)
 		if !ok {
-			return nil, fmt.Errorf("%s 第 %d 项的条件需要布尔值", fn, i+1)
+			return nil, fmt.Errorf("%s item %d: condition must be a boolean", fn, i+1)
 		}
 		switch fn {
 		case "filter":
@@ -104,7 +104,7 @@ func (e *Expressions) evalListExpression(fn string, args []ast.Expr, scope expre
 func distinctList(args []any) (any, error) {
 	items, ok := asList(args[0])
 	if !ok {
-		return nil, fmt.Errorf("distinct 需要列表")
+		return nil, fmt.Errorf("distinct requires a list")
 	}
 	result := make([]any, 0, len(items))
 	seenText := make(map[string]bool)

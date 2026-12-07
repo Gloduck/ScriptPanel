@@ -159,7 +159,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 			if loadCtx.Err() != nil {
 				return
 			}
-			data, err := shortcut.LoadIcon(loadCtx, spec)
+			data, err := loadRuleIcon(loadCtx, spec)
 			fyne.Do(func() {
 				if loadCtx.Err() != nil || d.closing {
 					return
@@ -263,6 +263,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 		access := engine.GitHubAccess{Token: token, Proxy: d.cfg.GitHubProxy, ProxyPrivate: d.cfg.GitHubProxyPrivate}
 		go func() {
 			result, err := d.installShortcut(ctx, manager, entry, loadRule, choice, access)
+			err = engine.TraceError(err)
 			fyne.Do(func() {
 				if ctx.Err() != nil || d.closing {
 					return
@@ -270,7 +271,7 @@ func (d *desktop) editShortcut(manager *shortcut.Manager, original shortcut.Entr
 				save.Enable()
 				closeButton.Enable()
 				if err != nil {
-					message := engine.DiagnosticTextForLocale(err, d.interfaceLocale())
+					message := d.shortcutError(err)
 					if !choice.skip && errors.Is(err, os.ErrPermission) {
 						message += d.tr("shortcut.icon_retry")
 					}
@@ -317,7 +318,7 @@ func (d *desktop) installShortcut(ctx context.Context, manager *shortcut.Manager
 			return installedShortcut{}, err
 		}
 		if len(rules) != 1 || !rules[0].SupportsCurrentPlatform() {
-			return installedShortcut{}, errors.New(d.tr("shortcut.platform_required"))
+			return installedShortcut{}, shortcut.ErrPlatformRequired
 		}
 		entry.Source, entry.RuleID = rules[0].Source, rules[0].ID
 		if icon.spec == "" {
@@ -326,7 +327,7 @@ func (d *desktop) installShortcut(ctx context.Context, manager *shortcut.Manager
 	}
 	if !icon.skip && len(icon.png) == 0 && icon.spec != "" {
 		var err error
-		icon.png, err = shortcut.LoadIcon(ctx, icon.spec)
+		icon.png, err = loadRuleIcon(ctx, icon.spec)
 		icon.fallback = err != nil
 	}
 	if !icon.skip && len(icon.png) == 0 {

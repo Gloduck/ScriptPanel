@@ -55,7 +55,7 @@ func (e *execution) enabled(s Step, f *callFrame) (bool, error) {
 	}
 	b, ok := v.(bool)
 	if !ok {
-		return false, fmt.Errorf("when 需要布尔值")
+		return false, fmt.Errorf("when must be a boolean")
 	}
 	return b, nil
 }
@@ -64,7 +64,7 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 	if s.Action == "call" {
 		t := e.templates[s.Call]
 		if t == nil {
-			return nil, fmt.Errorf("未知模板 %s", s.Call)
+			return nil, fmt.Errorf("unknown template %s", s.Call)
 		}
 		params, err := e.expr.resolveMapping(s.Payload.(map[string]any), f.expressionScope)
 		if err != nil {
@@ -92,7 +92,7 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 	case "use":
 		m, ok := v.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("工具参数需要映射")
+			return nil, fmt.Errorf("tool parameters must be a mapping")
 		}
 		if !IsRollback(ctx) {
 			ctx = context.WithValue(ctx, stepRollbackKey{}, &e.started[len(e.started)-1].undo)
@@ -116,19 +116,18 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 	case "value":
 		return v, nil
 	default:
-		return nil, fmt.Errorf("未知步骤动作 %s", s.Action)
+		return nil, fmt.Errorf("unknown step action %s", s.Action)
 	}
 }
 
 func (e *execution) recordStepError(id string, rollback bool, cause error) {
 	r := &e.result
-	reason := DiagnosticTextForLocale(cause, e.uiLocale)
-	detail := fmt.Sprintf(i18n.Text(e.uiLocale, "run.stepError"), id, reason)
+	logFormat := "Step %s: %s"
 	if rollback {
-		detail = fmt.Sprintf(i18n.Text(e.uiLocale, "run.rollbackError"), id, reason)
-		r.RollbackErrors = append(r.RollbackErrors, detail)
+		logFormat = "Rollback %s failed: %s"
+		r.RollbackErrors = append(r.RollbackErrors, fmt.Sprintf(i18n.Text(e.uiLocale, "run.rollbackError"), id, DiagnosticTextForLocale(cause, e.uiLocale)))
 	}
-	r.Diagnostics = append(r.Diagnostics, detail)
+	r.Diagnostics = append(r.Diagnostics, fmt.Sprintf(logFormat, id, DiagnosticLogText(cause)))
 }
 
 type rollbackKey struct{}
@@ -266,7 +265,7 @@ func runWithLocales(ctx context.Context, f Function, ruleLocale, uiLocale string
 		if err := tools.CleanupSuccess(); err != nil {
 			e.result.Status = "failed"
 			e.result.Message = ""
-			e.result.Diagnostics = append(e.result.Diagnostics, fmt.Sprintf(i18n.Text(uiLocale, "run.cleanupError"), DiagnosticTextForLocale(err, uiLocale)))
+			e.result.Diagnostics = append(e.result.Diagnostics, "Could not clean up temporary directories: "+DiagnosticLogText(err))
 		}
 	}
 	if e.result.Status != "success" {

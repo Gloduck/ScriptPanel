@@ -2,10 +2,14 @@ package engine
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -103,7 +107,7 @@ func TestGitHubCredentialsStayOnAPIOrigin(t *testing.T) {
 				return res, nil
 			})}
 			g := githubFS{ctx: context.Background(), client: client, token: secret}
-			_, err := g.get("https://api.github.com/user", "application/json")
+			_, err := g.get("https://api.github.com/user", "application/json", githubUserTarget)
 			if err == nil || calls != 1 || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "password") {
 				t.Fatalf("unsafe redirect error: %v", err)
 			}
@@ -123,7 +127,7 @@ func TestGitHubCredentialsStayOnAPIOrigin(t *testing.T) {
 		return mockResponse(200, "", ""), nil
 	})}
 	g := githubFS{ctx: context.Background(), client: client, token: secret}
-	res, err := g.get("https://api.github.com/old", "application/json")
+	res, err := g.get("https://api.github.com/old", "application/json", githubUserTarget)
 	if err != nil || calls != 2 {
 		t.Fatalf("same origin redirect: %v", err)
 	}
@@ -152,11 +156,11 @@ func TestGitHubAuthenticationErrorsDoNotExposeCredentials(t *testing.T) {
 }
 
 func TestGitHubStatusHints(t *testing.T) {
-	for code, want := range map[int]string{401: "Token", 403: "Contents", 404: "访问权限", 429: "限流"} {
+	for code, want := range map[int]string{401: "token", 403: "Contents", 404: "access", 429: "rate limit"} {
 		g := githubFS{ctx: context.Background(), token: "fixture_status_secret", client: &http.Client{Transport: githubTransport(func(*http.Request) (*http.Response, error) {
 			return mockResponse(code, `{"message":"untrusted message"}`, ""), nil
 		})}}
-		_, err := g.get("https://api.github.com/repos/team/repo/commits", "application/json")
+		_, err := g.get("https://api.github.com/repos/team/repo/commits", "application/json", githubCommitsTarget)
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "untrusted") {
 			t.Fatalf("%d: %v", code, err)
 		}
@@ -167,18 +171,19 @@ func TestGitHubRetryDistinguishesAuthorizationFromOtherFailures(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")
 	for _, tc := range []struct {
-		name, token       string
-		code              int
-		rateLimited, want bool
+		name, token, zh, en string
+		code                int
+		rateLimited, want   bool
 	}{
-		{"unauthorized", "fake-token", 401, false, true},
-		{"forbidden", "", 403, false, true},
-		{"possiblyPrivate", "", 404, false, true},
-		{"knownCredentialNotFound", "fake-token", 404, false, false},
-		{"rateLimitHeader", "", 403, true, false},
-		{"tooManyRequests", "", 429, false, false},
-		{"server", "", 500, false, false},
-		{"network", "", 0, false, false},
+		{"unauthorized", "fake-token", "认证失败", "Authentication failed", 401, false, true},
+		{"forbidden", "", "访问被拒绝", "Access denied", 403, false, true},
+		{"possiblyPrivate", "", "不存在", "not found", 404, false, true},
+		{"knownCredentialNotFound", "fake-token", "不存在", "not found", 404, false, false},
+		{"rateLimitHeader", "", "限流", "rate limit", 403, true, false},
+		{"tooManyRequests", "", "限流", "rate limit", 429, false, false},
+		{"server", "", "HTTP 500", "HTTP 500", 500, false, false},
+		{"network", "", "连接失败", "Connection failed", 0, false, false},
+		{"timeout", "", "超时", "timed out", 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := http.DefaultTransport
@@ -186,6 +191,9 @@ func TestGitHubRetryDistinguishesAuthorizationFromOtherFailures(t *testing.T) {
 			http.DefaultTransport = githubTransport(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "api.github.com" {
 					t.Fatalf("请求了非预期的来源：%s", req.URL.Host)
+				}
+				if tc.name == "timeout" {
+					return nil, context.DeadlineExceeded
 				}
 				if tc.code == 0 {
 					return nil, fmt.Errorf("fixture network error")
@@ -200,6 +208,63 @@ func TestGitHubRetryDistinguishesAuthorizationFromOtherFailures(t *testing.T) {
 			if len(got.Issues) != 1 || got.Loaded != 0 || IsGitHubAuthError(got.Issues[0]) != tc.want {
 				t.Fatalf("授权重试判断错误：%+v，期望 %t", got, tc.want)
 			}
+			issue := got.Issues[0]
+			if errors.Is(issue, context.DeadlineExceeded) != (tc.name == "timeout") {
+				t.Fatalf("超时分类错误：%v", issue)
+			}
+			for lang, reason := range map[string]string{"en": tc.en, "zh": tc.zh} {
+				msg := DiagnosticTextForLocale(issue, lang)
+				if !strings.Contains(msg, reason) || !strings.Contains(msg, githubCommitsTarget) || strings.Contains(msg, "fixture") || strings.Contains(msg, "team/rules") || strings.Contains(msg, "fake-token") {
+					t.Fatalf("%s 诊断未保留安全原因：%s", lang, msg)
+				}
+			}
 		})
+	}
+}
+
+func TestGitHubConnectionFailureHidesTransportDetails(t *testing.T) {
+	for _, tc := range []struct {
+		want string
+		err  error
+	}{
+		{"DNS lookup failed", &net.DNSError{Name: "private-dns-host", Err: "private-dns-error"}},
+		{"TLS certificate verification failed", &tls.CertificateVerificationError{Err: errors.New("private-certificate")}},
+		{"Connection refused", fmt.Errorf("private-socket: %w", syscall.ECONNREFUSED)},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			mockProxyTransport(t, func(*http.Request) (*http.Response, error) { return nil, tc.err })
+			_, err := (GitHubAccess{Proxy: "gh-proxy.org"}).LoadSource(context.Background(), "https://github.com/team/project/blob/main/private-path")
+			if err == nil {
+				t.Fatal("预期连接失败")
+			}
+			log := DiagnosticLogText(err)
+			for _, want := range []string{tc.want, githubRawTarget, "proxy gh-proxy.org", "github.go:"} {
+				if !strings.Contains(log, want) {
+					t.Fatalf("日志缺少 %q：%s", want, log)
+				}
+			}
+			if strings.Contains(log, "private-") {
+				t.Fatalf("日志包含私密内容：%s", log)
+			}
+		})
+	}
+}
+
+func TestGitHubLoadSourceReturnsSafeRequestWithOriginalStack(t *testing.T) {
+	const secret = "private-user-token"
+	mockProxyTransport(t, func(*http.Request) (*http.Response, error) {
+		return mockResponse(http.StatusUnauthorized, `{"message":"private-response"}`, ""), nil
+	})
+	_, err := (GitHubAccess{Token: secret}).LoadSource(context.Background(), "private-repo")
+	if err == nil || !IsGitHubAuthError(err) {
+		t.Fatalf("预期查询用户失败，实际 %v", err)
+	}
+	// /user 在 RuleFiles 中带有外层包装，公开错误文本与安全请求摘要应一致。
+	if err.Error() != DiagnosticTextForLocale(err, "en") || !strings.HasPrefix(err.Error(), "GET "+githubUserTarget) {
+		t.Fatalf("外层错误进入 Error()：%s", err)
+	}
+	log := DiagnosticLogText(err)
+	if !strings.Contains(log, "(*githubFS).get") || strings.Contains(log+err.Error(), secret) || strings.Contains(log+err.Error(), "private-response") {
+		t.Fatalf("请求栈或脱敏不正确：%s", log)
 	}
 }

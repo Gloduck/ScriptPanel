@@ -50,7 +50,7 @@ func downloadChecksum(p Params) (*checksum, error) {
 		if checksumField.MatchString(key) && !slices.ContainsFunc(checksumAlgorithms, func(alg checksumAlgorithm) bool {
 			return key == alg.key || key == alg.key+"Url"
 		}) {
-			return nil, fmt.Errorf("未知下载校验参数 %q", key)
+			return nil, fmt.Errorf("unknown download checksum parameter %q", key)
 		}
 	}
 	var check *checksum
@@ -60,7 +60,7 @@ func downloadChecksum(p Params) (*checksum, error) {
 				continue
 			}
 			if check != nil {
-				return nil, errors.New("下载校验最多指定一个摘要或清单 URL")
+				return nil, errors.New("specify at most one checksum or checksum manifest URL")
 			}
 			value, err := paramText(p, key)
 			if err != nil {
@@ -82,10 +82,10 @@ func downloadChecksum(p Params) (*checksum, error) {
 
 func (c *checksum) parseHex(s string) (string, error) {
 	if len(s) != c.digest.Size()*2 {
-		return "", fmt.Errorf("无效的 %s 摘要长度", c.label)
+		return "", fmt.Errorf("invalid %s digest length", c.label)
 	}
 	if _, err := hex.DecodeString(s); err != nil {
-		return "", fmt.Errorf("无效的 %s 十六进制摘要", c.label)
+		return "", fmt.Errorf("invalid hexadecimal %s digest", c.label)
 	}
 	return strings.ToLower(s), nil
 }
@@ -131,7 +131,7 @@ func (c *checksum) matchManifest(input io.Reader, remote string) (string, error)
 			return "", err
 		}
 		if matched != "" && d != matched {
-			return "", fmt.Errorf("清单中 %q 的摘要冲突", remote)
+			return "", fmt.Errorf("conflicting checksums for %q in the manifest", remote)
 		}
 		matched = d
 	}
@@ -142,7 +142,7 @@ func (c *checksum) matchManifest(input io.Reader, remote string) (string, error)
 		return bare, nil
 	}
 	if matched == "" {
-		return "", fmt.Errorf("校验清单中未找到 %q", remote)
+		return "", fmt.Errorf("checksum manifest has no entry for %q", remote)
 	}
 	return matched, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"fyne.io/fyne/v2"
@@ -10,13 +11,23 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/logging"
 	"scriptpanel/internal/shortcut"
 )
+
+func (d *desktop) shortcutError(err error) string {
+	desktopLog.Logf(logging.Error, "Shortcuts: %s", engine.DiagnosticLogText(err))
+	var message interface{ LocalizedText(string) string }
+	if errors.As(err, &message) {
+		return message.LocalizedText(d.interfaceLocale())
+	}
+	return d.tr("shortcut.operation_failed")
+}
 
 func (d *desktop) openShortcuts() {
 	manager, err := shortcut.Open()
 	if err != nil {
-		d.showInformation(d.tr("common.error"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
+		d.showInformation(d.tr("common.error"), d.shortcutError(err))
 		return
 	}
 	var entries []shortcut.Entry
@@ -53,13 +64,14 @@ func (d *desktop) openShortcuts() {
 			progress.Show()
 			go func() {
 				err := manager.Remove(entry.ID)
+				err = engine.TraceError(err)
 				fyne.Do(func() {
 					if ctx.Err() != nil || d.closing {
 						return
 					}
 					progress.Hide()
 					if err != nil {
-						d.showInformation(d.tr("common.error"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
+						d.showInformation(d.tr("common.error"), d.shortcutError(err))
 						return
 					}
 					refresh("")
@@ -111,12 +123,13 @@ func (d *desktop) openShortcuts() {
 		id := request
 		go func() {
 			found, err := manager.List()
+			err = engine.TraceError(err)
 			fyne.Do(func() {
 				if ctx.Err() != nil || d.closing || request != id {
 					return
 				}
 				if err != nil {
-					d.showInformation(d.tr("common.error"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
+					d.showInformation(d.tr("common.error"), d.shortcutError(err))
 					return
 				}
 				showEntries(found, prefer)

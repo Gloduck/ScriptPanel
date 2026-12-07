@@ -226,14 +226,17 @@ func (t *terminal) Progress(id, title, status string) {
 		fmt.Fprintln(os.Stderr)
 		t.showingProgress = false
 	}
-	t.log.Logf(logging.Debug, t.label("cli.progress.step"), id, status)
+	t.log.Logf(logging.Debug, logging.StepProgress, id, status)
 }
 
 func (t *terminal) downloadProgress(done, total int64) {
 	if !t.log.Enabled(logging.Info) {
 		return
 	}
-	label := t.label("cli.progress.downloaded")
+	label := "Downloaded"
+	if t.interactiveProgress {
+		label = t.label("cli.progress.downloaded")
+	}
 	message := fmt.Sprintf("%s %d B", label, done)
 	if total >= 0 {
 		percent := 100.0
@@ -262,7 +265,7 @@ func execute(args []string) error {
 		if err := cliLog.SetLevel(cfg.LogLevel); err != nil {
 			return err
 		}
-		cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel(cfg.UILocale))
+		cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel("en"))
 		help("")
 		return nil
 	}
@@ -277,7 +280,7 @@ func execute(args []string) error {
 	if err := cliLog.SetLevel(opts.LogLevel); err != nil {
 		return err
 	}
-	cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel(opts.UILocale))
+	cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel("en"))
 	sources := opts.Sources()
 	if opts.rules != nil {
 		sources = nil
@@ -305,7 +308,7 @@ func execute(args []string) error {
 		level = logging.Error
 	}
 	for _, issue := range loaded.Issues {
-		cliLog.Logf(level, i18n.Text(opts.UILocale, "cli.sources.loadError"), engine.DiagnosticTextForLocale(issue, opts.UILocale))
+		cliLog.Logf(level, logging.LoadRulesError, engine.DiagnosticLogText(issue))
 	}
 	if loaded.Loaded == 0 {
 		return errReported
@@ -351,12 +354,12 @@ func execute(args []string) error {
 				native := tools.New()
 				native.OnDownloadProgress = ui.downloadProgress
 				native.OnDiagnostic = func(level logging.Level, message string) { cliLog.Logf(level, "%s", message) }
-				cliLog.Logf(logging.Info, ui.label("cli.run.started"), f.ID)
+				cliLog.Logf(logging.Info, logging.FunctionStarted, f.ID)
 				result := engine.RunLocalized(ctx, f, opts.Lang, opts.UILocale, ui, native)
 				for _, msg := range result.Diagnostics {
 					cliLog.Logf(logging.Error, "%s", msg)
 				}
-				cliLog.Logf(logging.Info, ui.label("cli.run.finished"), f.ID, result.Status)
+				cliLog.Logf(logging.Info, logging.FunctionFinished, f.ID, result.Status)
 				if result.Status != "success" {
 					if result.Message == "" {
 						return errReported

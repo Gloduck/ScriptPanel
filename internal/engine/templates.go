@@ -9,22 +9,22 @@ import (
 func parseTemplates(raw any) (map[string]*Template, error) {
 	definitions, ok := raw.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("templates 需要映射")
+		return nil, fmt.Errorf("templates must be a mapping")
 	}
 	templates := make(map[string]*Template, len(definitions))
 	for name, definition := range definitions {
 		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("模板名不能为空")
+			return nil, fmt.Errorf("template name cannot be empty")
 		}
 		t, err := parseTemplate(definition)
 		if err != nil {
-			return nil, fmt.Errorf("模板 %s: %w", name, err)
+			return nil, fmt.Errorf("template %s: %w", name, err)
 		}
 		templates[name] = t
 	}
 	for name, t := range templates {
 		if err := validateCalls(t.Steps, templates); err != nil {
-			return nil, fmt.Errorf("模板 %s: %w", name, err)
+			return nil, fmt.Errorf("template %s: %w", name, err)
 		}
 	}
 	// 也检查没有从功能入口调用的模板，以免潜伏的循环进入已加载规则。
@@ -33,7 +33,7 @@ func parseTemplates(raw any) (map[string]*Template, error) {
 	var visit func(string) error
 	visit = func(name string) error {
 		if visiting[name] {
-			return fmt.Errorf("模板循环调用 %s", name)
+			return fmt.Errorf("cyclic template call: %s", name)
 		}
 		if done[name] {
 			return nil
@@ -57,7 +57,7 @@ func parseTemplates(raw any) (map[string]*Template, error) {
 	}
 	for name, t := range templates {
 		if err := validateFormAddresses(t.Steps, templates); err != nil {
-			return nil, fmt.Errorf("模板 %s: %w", name, err)
+			return nil, fmt.Errorf("template %s: %w", name, err)
 		}
 	}
 	return templates, nil
@@ -66,7 +66,7 @@ func parseTemplates(raw any) (map[string]*Template, error) {
 func parseTemplate(raw any) (*Template, error) {
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("模板定义需要映射")
+		return nil, fmt.Errorf("template definition must be a mapping")
 	}
 	t := &Template{}
 	var err error
@@ -82,7 +82,7 @@ func parseTemplate(raw any) (*Template, error) {
 		seen := map[string]bool{}
 		for _, name := range t.Inputs {
 			if strings.TrimSpace(name) == "" || seen[name] {
-				return nil, fmt.Errorf("参数名为空或重复: %q", name)
+				return nil, fmt.Errorf("empty or duplicate parameter name: %q", name)
 			}
 			seen[name] = true
 		}
@@ -90,7 +90,7 @@ func parseTemplate(raw any) (*Template, error) {
 	if outputs, exists := m["outputs"]; exists {
 		t.Outputs, ok = outputs.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("outputs 需要映射")
+			return nil, fmt.Errorf("outputs must be a mapping")
 		}
 	}
 	return t, nil
@@ -103,17 +103,17 @@ func validateCalls(steps []Step, templates map[string]*Template) error {
 		}
 		t, ok := templates[s.Call]
 		if !ok {
-			return fmt.Errorf("步骤 %s 引用未知模板 %s", s.ID, s.Call)
+			return fmt.Errorf("step %s references unknown template %s", s.ID, s.Call)
 		}
 		params := s.Payload.(map[string]any)
 		for _, name := range t.Inputs {
 			if _, ok := params[name]; !ok {
-				return fmt.Errorf("步骤 %s 调用 %s 缺少参数 %s", s.ID, s.Call, name)
+				return fmt.Errorf("step %s calls %s without required parameter %s", s.ID, s.Call, name)
 			}
 		}
 		for name := range params {
 			if !slices.Contains(t.Inputs, name) {
-				return fmt.Errorf("步骤 %s 调用 %s 多余参数 %s", s.ID, s.Call, name)
+				return fmt.Errorf("step %s calls %s with unexpected parameter %s", s.ID, s.Call, name)
 			}
 		}
 	}
@@ -180,7 +180,7 @@ func validateFormAddresses(steps []Step, templates map[string]*Template) error {
 		for i, c := range b.id {
 			if c == '.' {
 				if a, ok := byID[b.id[:i]]; ok && overlap(a, b) {
-					return fmt.Errorf("步骤 %s 和 %s 的表单地址冲突", a.id, b.id)
+					return fmt.Errorf("steps %s and %s have conflicting form addresses", a.id, b.id)
 				}
 			}
 		}

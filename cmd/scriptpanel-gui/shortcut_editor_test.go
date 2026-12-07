@@ -1,16 +1,39 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"scriptpanel/internal/engine"
+	"scriptpanel/internal/logging"
 	"scriptpanel/internal/shortcut"
 )
+
+func TestShortcutErrorUsesEnglishLogAndLocalizedMessage(t *testing.T) {
+	var out bytes.Buffer
+	old := desktopLog
+	desktopLog = logging.New(&out, "", 0)
+	t.Cleanup(func() { desktopLog = old })
+	d := &desktop{uiLocale: "zh"}
+	message := d.shortcutError(shortcut.ErrPlatformRequired)
+	if message != d.tr("shortcut.platform_required") || message == shortcut.ErrPlatformRequired.Error() {
+		t.Fatalf("unexpected shortcut dialog message: %q", message)
+	}
+	if !strings.Contains(out.String(), "[error] Shortcuts: Choose one rule file for this platform.") || strings.Contains(out.String(), message) {
+		t.Fatalf("unexpected shortcut log: %q", out.String())
+	}
+	parseErr := errors.New("functions must be an array")
+	if got := d.shortcutError(parseErr); got != d.tr("shortcut.operation_failed") || !strings.Contains(out.String(), parseErr.Error()) {
+		t.Fatalf("unexpected shortcut failure: message=%q log=%q", got, out.String())
+	}
+}
 
 func TestShortcutEditorSeparatesApplicationAndRuleTargets(t *testing.T) {
 	app := test.NewApp()

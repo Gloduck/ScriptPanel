@@ -25,7 +25,7 @@ func newGrantTarget(_ context.Context, to, name string) (*grantTarget, error) {
 		var kind uint32
 		sid, _, kind, err = windows.LookupSID("", name)
 		if err == nil && kind != windows.SidTypeUser {
-			return nil, fmt.Errorf("%q 不是用户账号", name)
+			return nil, fmt.Errorf("%q is not a user account", name)
 		}
 	case "allUsers":
 		sid, err = windows.CreateWellKnownSid(windows.WinAuthenticatedUserSid)
@@ -98,7 +98,7 @@ func checkWindowsACLVolume(file *os.File) error {
 		return err
 	}
 	if flags&windows.FILE_PERSISTENT_ACLS == 0 {
-		return errors.New("文件系统不支持持久 ACL")
+		return errors.New("file system does not support persistent ACLs")
 	}
 	return nil
 }
@@ -126,7 +126,7 @@ func (t *grantTarget) apply(_ context.Context, file *os.File, info os.FileInfo, 
 			return false, err
 		}
 		if target == nil {
-			return false, errors.New("文件没有所有者 SID")
+			return false, errors.New("file has no owner SID")
 		}
 	}
 	want := windows.ACCESS_MASK(windows.FILE_GENERIC_READ)
@@ -168,7 +168,7 @@ func (t *grantTarget) apply(_ context.Context, file *os.File, info os.FileInfo, 
 			mask |= windows.FILE_GENERIC_EXECUTE
 		}
 		if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE && mask&want != 0 {
-			return false, errors.New("已有拒绝 ACE 与所需权限冲突")
+			return false, errors.New("an existing deny ACE conflicts with the requested access")
 		}
 		want &^= mask
 		if want == 0 {

@@ -57,7 +57,7 @@ func (e *Expressions) resolve(raw any, scope expressionScope) (any, error) {
 		if expression, ok := v["expr"]; ok && len(v) == 1 {
 			text, ok := expression.(string)
 			if !ok {
-				return nil, fmt.Errorf("expr 需要字符串")
+				return nil, fmt.Errorf("expr must be a string")
 			}
 			return e.evaluate(text, scope)
 		}
@@ -94,7 +94,7 @@ func (e *Expressions) resolveMapping(raw map[string]any, scope expressionScope) 
 // Go 的关键字（如 if）在规则中可以作为函数名或字段名。
 func expressionSource(text string) (string, error) {
 	if len(text) > 65536 {
-		return "", fmt.Errorf("表达式过长")
+		return "", fmt.Errorf("expression is too long")
 	}
 	files := token.NewFileSet()
 	file := files.AddFile("", -1, len(text))
@@ -116,7 +116,7 @@ func expressionSource(text string) (string, error) {
 			buf.WriteString("__sp_name_" + literal)
 		} else {
 			if len(literal) < 2 || literal[len(literal)-1] != '\'' {
-				return "", fmt.Errorf("字符串缺少结束引号")
+				return "", fmt.Errorf("unterminated string literal")
 			}
 			rest := literal[1 : len(literal)-1]
 			var value strings.Builder
@@ -141,15 +141,15 @@ func (e *Expressions) Eval(expr string, steps map[string]any) (any, error) {
 func (e *Expressions) evaluate(expr string, scope expressionScope) (any, error) {
 	source, err := expressionSource(expr)
 	if err != nil {
-		return nil, WithDiagnostic(err, "表达式语法无效")
+		return nil, WithDiagnostic(err, "invalid expression syntax")
 	}
 	node, err := parser.ParseExpr(source)
 	if err != nil {
-		return nil, WithDiagnostic(fmt.Errorf("表达式 %q: %w", expr, err), "表达式语法无效")
+		return nil, WithDiagnostic(fmt.Errorf("expression %q: %w", expr, err), "invalid expression syntax")
 	}
 	v, err := e.eval(node, scope)
 	if err != nil {
-		return nil, WithDiagnostic(fmt.Errorf("表达式 %q: %w", expr, err), "表达式求值失败")
+		return nil, WithDiagnostic(fmt.Errorf("expression %q: %w", expr, err), "expression evaluation failed")
 	}
 	return v, nil
 }
@@ -177,7 +177,7 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 		if value, ok := scope.locals[name]; ok {
 			return value, nil
 		}
-		return nil, fmt.Errorf("未知名称 %s", name)
+		return nil, fmt.Errorf("unknown name %s", name)
 	case *ast.BasicLit:
 		switch n.Kind {
 		case token.STRING:
@@ -222,7 +222,7 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 				return v, nil
 			}
 		}
-		return nil, fmt.Errorf("无效的一元运算 %s", n.Op)
+		return nil, fmt.Errorf("invalid unary operation %s", n.Op)
 	case *ast.BinaryExpr:
 		left, err := e.eval(n.X, scope)
 		if err != nil {
@@ -231,7 +231,7 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 		if n.Op == token.LAND || n.Op == token.LOR {
 			b, ok := left.(bool)
 			if !ok {
-				return nil, fmt.Errorf("逻辑运算需要布尔值")
+				return nil, fmt.Errorf("logical operations require booleans")
 			}
 			if (n.Op == token.LAND && !b) || (n.Op == token.LOR && b) {
 				return b, nil
@@ -242,7 +242,7 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 			}
 			b, ok = right.(bool)
 			if !ok {
-				return nil, fmt.Errorf("逻辑运算需要布尔值")
+				return nil, fmt.Errorf("logical operations require booleans")
 			}
 			return b, nil
 		}
@@ -254,15 +254,15 @@ func (e *Expressions) eval(node ast.Expr, scope expressionScope) (any, error) {
 	case *ast.CallExpr:
 		name, ok := n.Fun.(*ast.Ident)
 		if !ok || n.Ellipsis.IsValid() {
-			return nil, fmt.Errorf("调用需要已注册的函数名")
+			return nil, fmt.Errorf("a call requires a registered function name")
 		}
 		f, ok := e.functions[realName(name.Name)]
 		if !ok {
-			return nil, fmt.Errorf("未知函数 %s", name.Name)
+			return nil, fmt.Errorf("unknown function %s", name.Name)
 		}
 		return f(n.Args, scope)
 	}
-	return nil, fmt.Errorf("不支持的表达式 %T", node)
+	return nil, fmt.Errorf("unsupported expression %T", node)
 }
 
 func valueType(value any) (string, error) {
@@ -291,7 +291,7 @@ func valueType(value any) (string, error) {
 			return "number", nil
 		}
 	}
-	return "", fmt.Errorf("typeOf 不支持类型 %T", value)
+	return "", fmt.Errorf("typeOf does not support type %T", value)
 }
 
 func objectField(source any, key string) (any, bool) {
@@ -317,7 +317,7 @@ func lookup(source, key any) (any, error) {
 	if rv.Kind() == reflect.Map && rv.Type().Key().Kind() == reflect.String {
 		k, ok := key.(string)
 		if !ok {
-			return nil, fmt.Errorf("映射下标需要字符串")
+			return nil, fmt.Errorf("a mapping index must be a string")
 		}
 		v, _ := objectField(source, k)
 		return v, nil
@@ -325,14 +325,14 @@ func lookup(source, key any) (any, error) {
 	if _, isBytes := source.([]byte); !isBytes && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array) {
 		n, ok := number(key)
 		if !ok || n < 0 || math.Trunc(n) != n {
-			return nil, fmt.Errorf("数组下标需要非负整数")
+			return nil, fmt.Errorf("an array index must be a nonnegative integer")
 		}
 		if n >= float64(rv.Len()) {
 			return nil, nil
 		}
 		return rv.Index(int(n)).Interface(), nil
 	}
-	return nil, fmt.Errorf("只能读取对象或数组字段")
+	return nil, fmt.Errorf("only objects and arrays can be indexed")
 }
 func number(v any) (float64, bool) {
 	if n, ok := v.(json.Number); ok {
@@ -446,7 +446,7 @@ func binaryValue(op token.Token, a, b any) (any, error) {
 				return s >= t, nil
 			}
 		}
-		return nil, fmt.Errorf("运算 %s 需要数字", op)
+		return nil, fmt.Errorf("operator %s requires numbers", op)
 	}
 	var value float64
 	switch op {
@@ -469,10 +469,10 @@ func binaryValue(op token.Token, a, b any) (any, error) {
 	case token.REM:
 		value = math.Mod(x, y)
 	default:
-		return nil, fmt.Errorf("未知运算符 %s", op)
+		return nil, fmt.Errorf("unknown operator %s", op)
 	}
 	if math.IsInf(value, 0) || math.IsNaN(value) {
-		return nil, fmt.Errorf("运算结果不是有限数字")
+		return nil, fmt.Errorf("result is not a finite number")
 	}
 	return value, nil
 }

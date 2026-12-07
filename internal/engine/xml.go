@@ -48,10 +48,10 @@ func parseXML(body any) (any, error) {
 	case []byte:
 		data = body
 	default:
-		return nil, fmt.Errorf("parseXml 需要 UTF-8 字符串或字节")
+		return nil, fmt.Errorf("parseXml requires a UTF-8 string or bytes")
 	}
 	if !utf8.Valid(data) {
-		return nil, fmt.Errorf("XML 需要 UTF-8")
+		return nil, fmt.Errorf("XML must be UTF-8")
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})))
 	var root map[string]any
@@ -63,12 +63,12 @@ func parseXML(body any) (any, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("无效 XML: %w", err)
+			return nil, fmt.Errorf("invalid XML: %w", err)
 		}
 		switch t := token.(type) {
 		case xml.StartElement:
 			if len(stack) == 0 && root != nil {
-				return nil, fmt.Errorf("XML 只能有一个根元素")
+				return nil, fmt.Errorf("XML must have exactly one root element")
 			}
 			node := &xmlElement{name: t.Name.Local}
 			for _, attr := range t.Attr {
@@ -77,7 +77,7 @@ func parseXML(body any) (any, error) {
 				}
 				key := "@" + attr.Name.Local
 				if _, exists := node.fields[key]; exists {
-					return nil, fmt.Errorf("XML 元素 %s 的属性 %s 本地名重复", node.name, attr.Name.Local)
+					return nil, fmt.Errorf("XML element %s has duplicate attribute local name %s", node.name, attr.Name.Local)
 				}
 				node.add(key, attr.Value)
 			}
@@ -95,19 +95,19 @@ func parseXML(body any) (any, error) {
 			if len(stack) > 0 {
 				stack[len(stack)-1].text.Write(t)
 			} else if len(bytes.Trim(t, " \t\r\n")) != 0 {
-				return nil, fmt.Errorf("XML 根元素外含有文本")
+				return nil, fmt.Errorf("XML contains text outside its root element")
 			}
 		case xml.Directive:
-			return nil, fmt.Errorf("parseXml 不支持 DTD 或其他声明")
+			return nil, fmt.Errorf("parseXml does not support DTDs or other declarations")
 		case xml.ProcInst:
 			if strings.EqualFold(t.Target, "xml") && (!first || t.Target != "xml") {
-				return nil, fmt.Errorf("XML 声明必须位于开头")
+				return nil, fmt.Errorf("the XML declaration must appear at the beginning")
 			}
 		}
 		first = false
 	}
 	if root == nil {
-		return nil, fmt.Errorf("XML 缺少根元素")
+		return nil, fmt.Errorf("XML is missing its root element")
 	}
 	return root, nil
 }

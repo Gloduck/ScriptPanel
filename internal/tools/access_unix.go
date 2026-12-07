@@ -75,7 +75,7 @@ func persistentEnvAccess(scope string) (readable, writable bool, err error) {
 	case err != nil:
 		return false, false, err
 	case !info.Mode().IsRegular():
-		return false, false, fmt.Errorf("环境配置 %s 不是普通文件", path)
+		return false, false, fmt.Errorf("environment configuration %s is not a regular file", path)
 	default:
 		readable, err = allowed(path, accessRead)
 		if err != nil || !readable {

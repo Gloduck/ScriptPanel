@@ -133,7 +133,7 @@ func (r *Runtime) commitPersistent(scope string, c change, original, next defini
 		return err
 	}
 	if stored != original {
-		return errors.New("环境配置已被并发修改，请重试")
+		return errors.New("environment configuration changed concurrently; retry the operation")
 	}
 	if !next.exists {
 		err = key.DeleteValue(c.k)

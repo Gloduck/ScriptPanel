@@ -76,18 +76,18 @@ func (r *Runtime) commandTool(ctx context.Context, name string, p Params) (any, 
 		return Params{"exists": ok, "path": value}, nil
 	}
 	if !ok {
-		return nil, fmt.Errorf("在 PATH 找不到命令 %q", c)
+		return nil, fmt.Errorf("command %q not found in PATH", c)
 	}
 	var args []string
 	if raw, ok := p["args"]; ok {
 		a, ok := raw.([]any)
 		if !ok {
-			return nil, errors.New("args 需要字符串数组")
+			return nil, errors.New("args must be an array of strings")
 		}
 		for _, v := range a {
 			s, ok := v.(string)
 			if !ok {
-				return nil, errors.New("args 成员必须是字符串")
+				return nil, errors.New("each argument must be a string")
 			}
 			args = append(args, s)
 		}

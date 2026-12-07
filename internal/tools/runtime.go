@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"scriptpanel/internal/engine"
 	"scriptpanel/internal/logging"
 	"scriptpanel/internal/settings"
 )
@@ -55,7 +56,7 @@ func New() *Runtime {
 		}
 		isAdmin, err := settings.IsProcessElevated()
 		if err != nil {
-			return nil, fmt.Errorf("检测当前进程的管理员权限失败: %w", err)
+			return nil, fmt.Errorf("could not determine current process privileges: %w", err)
 		}
 		platform := runtime.GOOS
 		if platform == "darwin" {
@@ -82,12 +83,13 @@ func (r *Runtime) Register(name string, tool Tool) { r.registry[name] = tool }
 func (r *Runtime) Call(ctx context.Context, name string, p Params) (any, error) {
 	tool, ok := r.registry[name]
 	if !ok {
-		return nil, fmt.Errorf("未知工具 %s", name)
+		return nil, fmt.Errorf("unknown tool %s", name)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return tool(ctx, p)
+	result, err := tool(ctx, p)
+	return result, engine.TraceError(err)
 }
 
 type temporaryDir struct {
@@ -134,7 +136,7 @@ func (r *Runtime) CleanupSuccess() error {
 func str(p Params, k string) (string, error) {
 	s, ok := p[k].(string)
 	if !ok {
-		return "", fmt.Errorf("%s 需要字符串", k)
+		return "", fmt.Errorf("%s must be a string", k)
 	}
 	return s, nil
 }
@@ -144,7 +146,7 @@ func pathParam(p Params, k string) (string, error) {
 		return "", err
 	}
 	if s == "" {
-		return "", fmt.Errorf("%s 路径为空", k)
+		return "", fmt.Errorf("%s path is empty", k)
 	}
 	return filepath.Abs(s)
 }
@@ -155,7 +157,7 @@ func boolParam(p Params, k string, def bool) (bool, error) {
 	}
 	b, ok := v.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s 必须为布尔值", k)
+		return false, fmt.Errorf("%s must be a boolean", k)
 	}
 	return b, nil
 }
@@ -176,16 +178,16 @@ func withTimeout(ctx context.Context, p Params) (context.Context, context.Cancel
 	case float64:
 		n = int64(val)
 		if float64(n) != val {
-			err = errors.New("需要整数")
+			err = errors.New("expected an integer")
 		}
 	default:
 		n, err = strconv.ParseInt(fmt.Sprint(val), 10, 64)
 		if _, ok := val.(string); ok {
-			err = errors.New("需要整数")
+			err = errors.New("expected an integer")
 		}
 	}
 	if err != nil || n < 0 || n > int64((1<<63-1)/time.Millisecond) {
-		return nil, nil, errors.New("timeout 必须是有效的非负整数毫秒")
+		return nil, nil, errors.New("timeout must be a non-negative integer in milliseconds within the supported range")
 	}
 	if n == 0 {
 		return ctx, func() {}, nil

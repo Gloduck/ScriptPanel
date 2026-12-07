@@ -10,6 +10,14 @@ import (
 	"sync/atomic"
 )
 
+// CLI 和 GUI 共用固定的英文日志格式。
+const (
+	FunctionStarted  = "Starting function %s"
+	FunctionFinished = "Finished function %s (%s)"
+	StepProgress     = "Step %s (%s)"
+	LoadRulesError   = "Loading rules: %s"
+)
+
 type Level int32
 
 const (

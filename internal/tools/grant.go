@@ -23,14 +23,14 @@ func grantPathAccess(ctx context.Context, path string, p Params) (any, error) {
 	case "user":
 		username, err = str(p, "user")
 		if err != nil || strings.TrimSpace(username) == "" {
-			return nil, errors.New("to 为 user 时需要指定 user")
+			return nil, errors.New("user is required when to is user")
 		}
 	case "owner", "allUsers":
 		if _, present := p["user"]; present {
-			return nil, errors.New("只有 to 为 user 时才能指定 user")
+			return nil, errors.New("user can only be specified when to is user")
 		}
 	default:
-		return nil, fmt.Errorf("未知授权对象 %q", to)
+		return nil, fmt.Errorf("unknown permission target %q", to)
 	}
 	access, err := str(p, "access")
 	if err != nil {
@@ -47,7 +47,7 @@ func grantPathAccess(ctx context.Context, path string, p Params) (any, error) {
 	case "readWriteExecute":
 		bits = 7
 	default:
-		return nil, fmt.Errorf("未知访问权限 %q", access)
+		return nil, fmt.Errorf("unknown access permission %q", access)
 	}
 	recursive, err := boolParam(p, "recursive", false)
 	if err != nil {
@@ -55,7 +55,7 @@ func grantPathAccess(ctx context.Context, path string, p Params) (any, error) {
 	}
 	target, err := newGrantTarget(ctx, to, username)
 	if err != nil {
-		return nil, fmt.Errorf("授权 %s: %w", path, err)
+		return nil, fmt.Errorf("grant access to %s: %w", path, err)
 	}
 	changed, err := target.walk(ctx, nil, path, bits, recursive)
 	if err != nil {
@@ -72,7 +72,7 @@ func (t *grantTarget) walk(ctx context.Context, parent *os.File, path string, bi
 	file, changed, err := t.open(ctx, parent, path, bits, recursive)
 	if err != nil {
 		grantMu.Unlock()
-		return false, &os.PathError{Op: "打开授权对象", Path: path, Err: err}
+		return false, &os.PathError{Op: "open permission target", Path: path, Err: err}
 	}
 	if file == nil {
 		grantMu.Unlock()
@@ -84,7 +84,7 @@ func (t *grantTarget) walk(ctx context.Context, parent *os.File, path string, bi
 		switch {
 		case grantLink(info):
 		case !info.IsDir() && !info.Mode().IsRegular():
-			err = errors.New("不是普通文件或目录")
+			err = errors.New("not a regular file or directory")
 		default:
 			var applied bool
 			applied, err = t.apply(ctx, file, info, bits, parent != nil)
@@ -93,14 +93,14 @@ func (t *grantTarget) walk(ctx context.Context, parent *os.File, path string, bi
 	}
 	grantMu.Unlock()
 	if err != nil {
-		return false, &os.PathError{Op: "授权", Path: path, Err: err}
+		return false, &os.PathError{Op: "grant access", Path: path, Err: err}
 	}
 	if !recursive || grantLink(info) || !info.IsDir() {
 		return changed, nil
 	}
 	names, err := grantChildren(file)
 	if err != nil {
-		return false, &os.PathError{Op: "列举授权对象", Path: path, Err: err}
+		return false, &os.PathError{Op: "list permission targets", Path: path, Err: err}
 	}
 	for _, name := range names {
 		childChanged, err := t.walk(ctx, file, filepath.Join(path, name), bits, true)

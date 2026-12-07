@@ -382,7 +382,7 @@ func (p *pathPicker) openPath(text string) {
 	path := filepath.Clean(text)
 	info, err := os.Stat(path)
 	if err != nil {
-		desktopLog.Logf(logging.Warn, p.d.tr("log.access_path"), engine.DiagnosticTextForLocale(err, p.d.interfaceLocale()))
+		desktopLog.Logf(logging.Warn, "Could not access the selected path: %s", engine.DiagnosticLogText(err))
 		p.problem(p.d.tr("picker.path_inaccessible"))
 		return
 	}
@@ -399,7 +399,7 @@ func (p *pathPicker) openPath(text string) {
 	}
 	entries, err := directoryEntries(path, p.f)
 	if err != nil {
-		desktopLog.Logf(logging.Warn, p.d.tr("log.read_folder"), engine.DiagnosticTextForLocale(err, p.d.interfaceLocale()))
+		desktopLog.Logf(logging.Warn, "Could not read the folder: %s", engine.DiagnosticLogText(err))
 		p.problem(p.d.tr("picker.folder_unreadable"))
 		return
 	}
@@ -539,7 +539,7 @@ func (p *pathPicker) newFolder() {
 		}
 		path := filepath.Join(p.location, name.Text)
 		if err := os.Mkdir(path, 0755); err != nil {
-			desktopLog.Logf(logging.Error, d.tr("log.create_folder"), engine.DiagnosticTextForLocale(err, p.d.interfaceLocale()))
+			desktopLog.Logf(logging.Error, "Could not create the folder: %s", engine.DiagnosticLogText(err))
 			p.problem(d.tr("picker.create_failed"))
 			return
 		}

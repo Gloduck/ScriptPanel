@@ -37,14 +37,14 @@ func formatOf(name string) (archiveFormat, error) {
 	case strings.HasSuffix(name, ".zip"):
 		return zipFile, nil
 	default:
-		return 0, fmt.Errorf("不支持的归档格式 %q", name)
+		return 0, fmt.Errorf("unsupported archive format %q", name)
 	}
 }
 
 func paramText(p map[string]any, key string) (string, error) {
 	s, ok := p[key].(string)
 	if !ok || s == "" {
-		return "", fmt.Errorf("%s 需要非空字符串", key)
+		return "", fmt.Errorf("%s must be a non-empty string", key)
 	}
 	return s, nil
 }
@@ -64,7 +64,7 @@ func (r checkedReader) Read(b []byte) (int, error) {
 // 条目名使用统一的斜杠语法；链接可含 ..，展开时再逐段检查边界。
 func archiveName(s string, link bool) (string, error) {
 	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, "\\:\x00") {
-		return "", fmt.Errorf("非法归档路径 %q", s)
+		return "", fmt.Errorf("invalid archive path %q", s)
 	}
 	var parts []string
 	for _, part := range strings.Split(s, "/") {
@@ -73,11 +73,11 @@ func archiveName(s string, link bool) (string, error) {
 			continue
 		case "..":
 			if !link {
-				return "", fmt.Errorf("归档路径越界 %q", s)
+				return "", fmt.Errorf("archive path escapes the destination: %q", s)
 			}
 		default:
 			if _, err := filepath.Localize(part); err != nil {
-				return "", fmt.Errorf("无效路径段 %q: %w", part, err)
+				return "", fmt.Errorf("invalid path segment %q: %w", part, err)
 			}
 		}
 		parts = append(parts, part)
@@ -196,14 +196,14 @@ type archiveSource struct {
 func sourcesFor(p map[string]any) ([]archiveSource, error) {
 	entries, ok := p["entries"].([]any)
 	if !ok {
-		return nil, fmt.Errorf("entries 需要数组")
+		return nil, fmt.Errorf("entries must be an array")
 	}
 	var files []archiveSource
 	used := map[string]bool{}
 	for _, entry := range entries {
 		item, ok := entry.(map[string]any)
 		if !ok {
-			return nil, errors.New("entries 成员需要映射")
+			return nil, errors.New("each entry must be a map")
 		}
 		source, err := paramText(item, "source")
 		if err != nil {
@@ -218,7 +218,7 @@ func sourcesFor(p map[string]any) ([]archiveSource, error) {
 			return nil, err
 		}
 		if base == "" {
-			return nil, errors.New("条目名不能为空")
+			return nil, errors.New("entry name must not be empty")
 		}
 		err = filepath.WalkDir(source, func(file string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -233,7 +233,7 @@ func sourcesFor(p map[string]any) ([]archiveSource, error) {
 				return err
 			}
 			if used[name] {
-				return fmt.Errorf("重复归档条目 %q", name)
+				return fmt.Errorf("duplicate archive entry %q", name)
 			}
 			used[name] = true
 			info, err := d.Info()
@@ -241,7 +241,7 @@ func sourcesFor(p map[string]any) ([]archiveSource, error) {
 				return err
 			}
 			if fileKind(info.Mode()) == archiveOther {
-				return fmt.Errorf("不支持归档特殊文件 %q", file)
+				return fmt.Errorf("cannot archive special file %q", file)
 			}
 			files = append(files, archiveSource{name, file, info})
 			return nil
@@ -360,7 +360,7 @@ func validateTree(kinds map[string]string) error {
 	for name := range kinds {
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			if k, ok := kinds[parent]; ok && k != archiveDir {
-				return fmt.Errorf("归档父路径不是目录 %q", parent)
+				return fmt.Errorf("archive parent path is not a directory: %q", parent)
 			}
 		}
 	}
@@ -414,12 +414,12 @@ func editArchive(ctx context.Context, tool, file string, format archiveFormat, p
 	if removing {
 		names, ok := p["names"].([]any)
 		if !ok {
-			return nil, errors.New("names 需要数组")
+			return nil, errors.New("names must be an array")
 		}
 		for _, v := range names {
 			s, ok := v.(string)
 			if !ok {
-				return nil, errors.New("names 的成员需要字符串")
+				return nil, errors.New("each name must be a string")
 			}
 			remove[s] = true
 		}
@@ -434,7 +434,7 @@ func editArchive(ctx context.Context, tool, file string, format archiveFormat, p
 	var existing fs.FileInfo
 	if create {
 		if _, err = os.Lstat(file); err == nil {
-			return nil, fmt.Errorf("目标归档已存在 %q", file)
+			return nil, fmt.Errorf("destination archive already exists: %q", file)
 		} else if !os.IsNotExist(err) {
 			return nil, err
 		}
@@ -501,7 +501,7 @@ func editArchive(ctx context.Context, tool, file string, format archiveFormat, p
 					return nil
 				}
 				if !overwrite || kind == archiveDir || e.kind == archiveDir {
-					return fmt.Errorf("归档中已存在 %q", e.name)
+					return fmt.Errorf("archive entry already exists: %q", e.name)
 				}
 				return nil
 			}
@@ -545,7 +545,7 @@ func editArchive(ctx context.Context, tool, file string, format archiveFormat, p
 			return nil, e
 		}
 		if !os.SameFile(existing, latest) || existing.Size() != latest.Size() || !existing.ModTime().Equal(latest.ModTime()) {
-			return nil, errors.New("归档在编辑期间已改变")
+			return nil, errors.New("archive changed during editing")
 		}
 		err = atomicMove(tmp.Name(), file, true)
 	}
@@ -573,12 +573,12 @@ func spoolNodes(ctx context.Context, src *os.File, format archiveFormat, stage s
 		}
 		if name == "" {
 			if e.kind != archiveDir {
-				return errors.New("归档根必须是目录")
+				return errors.New("archive root must be a directory")
 			}
 			return nil
 		}
 		if prev, ok := nodes[name]; ok && (prev.kind != archiveDir || e.kind != archiveDir) {
-			return fmt.Errorf("重复条目 %q", name)
+			return fmt.Errorf("duplicate entry %q", name)
 		}
 		n := extractNode{kind: e.kind, mode: e.mode, explicit: true}
 		switch e.kind {
@@ -617,7 +617,7 @@ func spoolNodes(ctx context.Context, src *os.File, format archiveFormat, stage s
 					return err
 				}
 				if len(data) > 65536 {
-					return errors.New("链接目标过长")
+					return errors.New("link target is too long")
 				}
 				target = string(data)
 			}
@@ -630,7 +630,7 @@ func spoolNodes(ctx context.Context, src *os.File, format archiveFormat, stage s
 			}
 		case archiveDir:
 		default:
-			return fmt.Errorf("不支持解压特殊条目 %q", e.name)
+			return fmt.Errorf("cannot extract special entry %q", e.name)
 		}
 		nodes[name] = n
 		return nil
@@ -651,7 +651,7 @@ func extractTree(nodes map[string]extractNode, strip bool) (map[string]extractNo
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			if n, ok := nodes[parent]; ok {
 				if n.kind != archiveDir {
-					return nil, fmt.Errorf("归档父路径不是目录 %q", parent)
+					return nil, fmt.Errorf("archive parent path is not a directory: %q", parent)
 				}
 				break
 			}
@@ -669,7 +669,7 @@ func extractTree(nodes map[string]extractNode, strip bool) (map[string]extractNo
 		if node.kind == archiveHard {
 			target, ok := strings.CutPrefix(node.target, top+"/")
 			if !ok {
-				return nil, fmt.Errorf("硬链接越出顶层目录 %q", node.target)
+				return nil, fmt.Errorf("hard link target escapes the top-level directory: %q", node.target)
 			}
 			node.target = target
 		}
@@ -710,14 +710,14 @@ func resolveTarget(nodes map[string]extractNode, root, base, target string, hops
 			return "", err
 		}
 		if dir.kind != archiveDir {
-			return "", fmt.Errorf("链接穿过非目录 %q", base)
+			return "", fmt.Errorf("link traverses a non-directory: %q", base)
 		}
 		switch part {
 		case "", ".":
 			continue
 		case "..":
 			if base == "." || base == "" {
-				return "", errors.New("链接越出目标目录")
+				return "", errors.New("link escapes the destination directory")
 			}
 			base = path.Dir(base)
 		default:
@@ -729,13 +729,13 @@ func resolveTarget(nodes map[string]extractNode, root, base, target string, hops
 			if node.kind == archiveSym || node.kind == archiveHard {
 				*hops++
 				if *hops > 40 {
-					return "", fmt.Errorf("链接循环或过深 %q", base)
+					return "", fmt.Errorf("link cycle or too many links at %q", base)
 				}
 				next := node.target
 				if filepath.IsAbs(filepath.FromSlash(next)) {
 					rel, err := filepath.Rel(root, filepath.FromSlash(next))
 					if err != nil || !filepath.IsLocal(rel) {
-						return "", errors.New("链接越出目标目录")
+						return "", errors.New("link escapes the destination directory")
 					}
 					base = "."
 					next = filepath.ToSlash(rel)
@@ -804,7 +804,7 @@ func newExtractionJournal(dest string) (*extractionJournal, error) {
 		return nil, err
 	}
 	if info.Mode().Type() != os.ModeDir {
-		return nil, fmt.Errorf("目标不是普通目录 %q", dest)
+		return nil, fmt.Errorf("destination is not a regular directory: %q", dest)
 	}
 	real, err := filepath.EvalSymlinks(dest)
 	if err != nil {
@@ -818,7 +818,7 @@ func newExtractionJournal(dest string) (*extractionJournal, error) {
 	if err == nil {
 		_, err = dir.Readdirnames(1)
 		if err == nil {
-			err = fmt.Errorf("目标目录非空 %q", dest)
+			err = fmt.Errorf("destination directory is not empty: %q", dest)
 		} else if errors.Is(err, io.EOF) {
 			err = nil
 		}
@@ -828,7 +828,7 @@ func newExtractionJournal(dest string) (*extractionJournal, error) {
 		return nil, err
 	}
 	if !os.SameFile(info, identity) {
-		return nil, fmt.Errorf("目标目录已改变 %q", dest)
+		return nil, fmt.Errorf("destination directory changed: %q", dest)
 	}
 	root := &extractedEntry{path: real, identity: identity}
 	return &extractionJournal{root, map[string]*extractedEntry{real: root}}, nil
@@ -846,7 +846,7 @@ func (j *extractionJournal) record(name string, info fs.FileInfo) error {
 		}
 		// Windows 的 Lstat 会延迟读取文件标识，必须在路径仍属于本次解压时取到它。
 		if !os.SameFile(info, info) {
-			return fmt.Errorf("无法确认已创建条目的身份 %q", name)
+			return fmt.Errorf("cannot verify the identity of the created entry %q", name)
 		}
 	}
 	entry := &extractedEntry{path: name, identity: info}
@@ -867,7 +867,7 @@ func (j *extractionJournal) check(name string) error {
 			return err
 		}
 		if entry == nil || !os.SameFile(info, entry.identity) {
-			return fmt.Errorf("解压期间目标条目已改变 %q", name)
+			return fmt.Errorf("destination entry changed during extraction: %q", name)
 		}
 		if entry == j.root {
 			return nil
@@ -918,7 +918,7 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 	_, empty := p["emptyDestination"]
 	if empty {
 		if _, hasDest := p["destination"]; hasDest {
-			return nil, errors.New("destination 和 emptyDestination 只能指定一个")
+			return nil, errors.New("destination and emptyDestination are mutually exclusive")
 		}
 		destKey = "emptyDestination"
 	}
@@ -931,7 +931,7 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 		return nil, err
 	}
 	if empty && overwrite {
-		return nil, errors.New("emptyDestination 不允许 overwrite 为 true")
+		return nil, errors.New("overwrite cannot be true with emptyDestination")
 	}
 	strip, err := boolParam(p, "stripRoot", false)
 	if err != nil {
@@ -997,7 +997,7 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 		info, err := os.Lstat(destination)
 		if err == nil {
 			if empty || node.kind == archiveDir && !info.IsDir() || node.kind != archiveDir && (!overwrite || info.IsDir()) {
-				return nil, fmt.Errorf("目标已存在 %q", destination)
+				return nil, fmt.Errorf("destination already exists: %q", destination)
 			}
 		} else if !os.IsNotExist(err) {
 			return nil, err
@@ -1010,14 +1010,14 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 			hops := 0
 			target, err := resolveTarget(nodes, root, base, node.target, &hops)
 			if err != nil {
-				return nil, fmt.Errorf("无效链接 %q: %w", name, err)
+				return nil, fmt.Errorf("invalid link %q: %w", name, err)
 			}
 			n, err := lookupEntry(nodes, root, target)
 			if err != nil {
 				return nil, err
 			}
 			if n.kind != archiveRegular && (node.kind == archiveHard || n.kind != archiveDir) {
-				return nil, fmt.Errorf("无效链接目标 %q", target)
+				return nil, fmt.Errorf("invalid link target %q", target)
 			}
 			links = append(links, linkPlan{name, target, hops})
 		}
@@ -1044,7 +1044,7 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 				}
 			} else if !empty && os.IsExist(err) {
 				if info, e := os.Lstat(destination); e != nil || !info.IsDir() {
-					return nil, fmt.Errorf("目标不是目录 %q", destination)
+					return nil, fmt.Errorf("destination is not a directory: %q", destination)
 				}
 			} else {
 				return nil, err
@@ -1152,6 +1152,6 @@ func archiveTool(ctx context.Context, name string, p map[string]any) (any, error
 		}
 		return map[string]any{"entries": entries}, nil
 	default:
-		return nil, fmt.Errorf("未知归档工具 %q", name)
+		return nil, fmt.Errorf("unknown archive tool %q", name)
 	}
 }

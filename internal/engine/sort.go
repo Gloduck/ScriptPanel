@@ -13,7 +13,7 @@ func versionParts(version string) ([]string, error) {
 	parts := strings.Split(version, ".")
 	for i, part := range parts {
 		if part == "" || strings.Trim(part, "0123456789") != "" {
-			return nil, fmt.Errorf("版本号必须由点分隔的十进制数字组成")
+			return nil, fmt.Errorf("a version must contain dot-separated decimal numbers")
 		}
 		parts[i] = strings.TrimLeft(part, "0")
 	}
@@ -35,19 +35,19 @@ func compareVersions(a, b []string) int {
 func sortList(args []any) (any, error) {
 	list, ok := asList(args[0])
 	if !ok {
-		return nil, fmt.Errorf("sort 需要列表")
+		return nil, fmt.Errorf("sort requires a list")
 	}
 	order, mode := "asc", "text"
 	if len(args) >= 2 {
 		order, _ = args[1].(string)
 		if order != "asc" && order != "desc" {
-			return nil, fmt.Errorf("sort 的顺序应为 asc 或 desc")
+			return nil, fmt.Errorf("sort order must be asc or desc")
 		}
 	}
 	if len(args) == 3 {
 		mode, _ = args[2].(string)
 		if mode != "text" && mode != "number" && mode != "version" {
-			return nil, fmt.Errorf("sort 的模式应为 text、number 或 version")
+			return nil, fmt.Errorf("sort mode must be text, number or version")
 		}
 	}
 	type item struct {
@@ -63,21 +63,21 @@ func sortList(args []any) (any, error) {
 		if mode == "number" {
 			n, ok := number(value)
 			if !ok || math.IsInf(n, 0) || math.IsNaN(n) {
-				return nil, fmt.Errorf("sort 第 %d 项需要有限数字", i+1)
+				return nil, fmt.Errorf("sort item %d must be a finite number", i+1)
 			}
 			entry.number = n
 			continue
 		}
 		text, ok := value.(string)
 		if !ok {
-			return nil, fmt.Errorf("sort 第 %d 项需要字符串", i+1)
+			return nil, fmt.Errorf("sort item %d must be a string", i+1)
 		}
 		entry.text = text
 		if mode == "version" {
 			var err error
 			entry.version, err = versionParts(text)
 			if err != nil {
-				return nil, fmt.Errorf("sort 第 %d 项: %w", i+1, err)
+				return nil, fmt.Errorf("sort item %d: %w", i+1, err)
 			}
 		}
 	}

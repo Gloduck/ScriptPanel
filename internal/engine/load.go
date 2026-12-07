@@ -84,7 +84,7 @@ func loadRules(ctx context.Context, sourceFS FileSystem, source string) ([]Rule,
 	}
 	paths, err := sourceFS.RuleFiles(source)
 	if err != nil {
-		return nil, err
+		return nil, TraceError(err)
 	}
 	ids := map[string]bool{}
 	var result []Rule
@@ -94,14 +94,14 @@ func loadRules(ctx context.Context, sourceFS FileSystem, source string) ([]Rule,
 		}
 		data, err := sourceFS.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return nil, TraceError(err)
 		}
 		rule, err := ParseRule(data)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, TraceError(fmt.Errorf("%s: %w", path, err))
 		}
 		if ids[rule.ID] {
-			return nil, fmt.Errorf("%s: 重复的工具 ID %s", path, rule.ID)
+			return nil, fmt.Errorf("%s: duplicate tool ID %s", path, rule.ID)
 		}
 		rule.Source = path
 		if github, ok := sourceFS.(*githubFS); ok {
@@ -126,7 +126,7 @@ func ParseRule(data []byte) (Rule, error) {
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err != io.EOF {
-		return Rule{}, fmt.Errorf("规则文件只能包含一个 YAML 文档")
+		return Rule{}, fmt.Errorf("a rule file must contain exactly one YAML document")
 	}
 	id, err := requiredString(source, "id")
 	if err != nil {
@@ -136,7 +136,7 @@ func ParseRule(data []byte) (Rule, error) {
 	if icon, exists := source["icon"]; exists {
 		var ok bool
 		if rule.Icon, ok = icon.(string); !ok {
-			return Rule{}, fmt.Errorf("icon 需要字符串")
+			return Rule{}, fmt.Errorf("icon must be a string")
 		}
 	}
 	if rule.Title, err = textOr(source, "title", id); err != nil {
@@ -152,7 +152,7 @@ func ParseRule(data []byte) (Rule, error) {
 		}
 		for _, p := range rule.Platforms {
 			if p != "windows" && p != "linux" && p != "macos" {
-				return Rule{}, fmt.Errorf("未知平台 %s", p)
+				return Rule{}, fmt.Errorf("unknown platform %s", p)
 			}
 		}
 	}
@@ -163,7 +163,7 @@ func ParseRule(data []byte) (Rule, error) {
 	}
 	funcs, ok := source["functions"].([]any)
 	if !ok {
-		return Rule{}, fmt.Errorf("functions 需要数组")
+		return Rule{}, fmt.Errorf("functions must be an array")
 	}
 	ids := map[string]bool{}
 	for _, item := range funcs {
@@ -173,13 +173,13 @@ func ParseRule(data []byte) (Rule, error) {
 			return Rule{}, err
 		}
 		if ids[f.ID] {
-			return Rule{}, fmt.Errorf("重复的功能 ID %s", f.ID)
+			return Rule{}, fmt.Errorf("duplicate function ID %s", f.ID)
 		}
 		if err := validateCalls(f.Steps, rule.Templates); err != nil {
-			return Rule{}, fmt.Errorf("功能 %s: %w", f.ID, err)
+			return Rule{}, fmt.Errorf("function %s: %w", f.ID, err)
 		}
 		if err := validateFormAddresses(f.Steps, rule.Templates); err != nil {
-			return Rule{}, fmt.Errorf("功能 %s: %w", f.ID, err)
+			return Rule{}, fmt.Errorf("function %s: %w", f.ID, err)
 		}
 		f.templates = rule.Templates
 		ids[f.ID] = true
@@ -199,19 +199,19 @@ func parseFunction(source map[string]any) (Function, error) {
 	f := Function{ID: id, Title: title}
 	if _, ok := source["group"]; ok {
 		if f.Group, err = requiredString(source, "group"); err != nil {
-			return f, fmt.Errorf("功能 %s: %w", id, err)
+			return f, fmt.Errorf("function %s: %w", id, err)
 		}
 	}
 	f.Steps, err = parseSteps(source["steps"])
 	if err != nil {
-		return f, fmt.Errorf("功能 %s: %w", id, err)
+		return f, fmt.Errorf("function %s: %w", id, err)
 	}
 	return f, nil
 }
 func parseSteps(raw any) ([]Step, error) {
 	steps, ok := raw.([]any)
 	if !ok {
-		return nil, fmt.Errorf("steps 需要数组")
+		return nil, fmt.Errorf("steps must be an array")
 	}
 	var parsed []Step
 	ids, forward := map[string]bool{}, map[string]bool{}
@@ -219,16 +219,16 @@ func parseSteps(raw any) ([]Step, error) {
 		m, _ := item.(map[string]any)
 		s, err := parseStep(m)
 		if err != nil {
-			return nil, fmt.Errorf("步骤 %v: %w", m["id"], err)
+			return nil, fmt.Errorf("step %v: %w", m["id"], err)
 		}
 		if ids[s.ID] {
-			return nil, fmt.Errorf("重复的步骤 ID %s", s.ID)
+			return nil, fmt.Errorf("duplicate step ID %s", s.ID)
 		}
 		ids[s.ID] = true
 		if s.RollbackFor == "" {
 			forward[s.ID] = true
 		} else if !forward[s.RollbackFor] {
-			return nil, fmt.Errorf("%s.rollbackFor 必须引用前面的正向步骤 %s", s.ID, s.RollbackFor)
+			return nil, fmt.Errorf("%s.rollbackFor must refer to an earlier forward step: %s", s.ID, s.RollbackFor)
 		}
 		parsed = append(parsed, s)
 	}
@@ -249,13 +249,13 @@ func parseStep(m map[string]any) (Step, error) {
 	for _, k := range []string{"fields", "use", "call", "value", "finish"} {
 		if v, ok := m[k]; ok {
 			if s.Action != "" {
-				return s, fmt.Errorf("每步只能有一个动作")
+				return s, fmt.Errorf("a step may have only one action")
 			}
 			s.Action, s.Payload = k, v
 		}
 	}
 	if s.Action == "" {
-		return s, fmt.Errorf("缺少步骤动作")
+		return s, fmt.Errorf("missing step action")
 	}
 	if s.Action == "use" || s.Action == "call" {
 		name, err := requiredString(m, s.Action)
@@ -270,28 +270,28 @@ func parseStep(m map[string]any) (Step, error) {
 		s.Payload = map[string]any{}
 		if v, ok := m["params"]; ok {
 			if _, ok := v.(map[string]any); !ok {
-				return s, fmt.Errorf("params 需要映射")
+				return s, fmt.Errorf("params must be a mapping")
 			}
 			s.Payload = v
 		}
 	} else if _, ok := m["params"]; ok {
-		return s, fmt.Errorf("params 需要与 use 或 call 同用")
+		return s, fmt.Errorf("params requires use or call")
 	}
 	if s.Action == "finish" {
 		msg, _ := s.Payload.(map[string]any)
 		s.FinishResult, _ = msg["result"].(string)
 		if s.FinishResult != "failed" && s.FinishResult != "success" {
-			return s, fmt.Errorf("无效的 finish.result")
+			return s, fmt.Errorf("invalid finish.result")
 		}
 		var exists bool
 		s.Payload, exists = msg["message"]
 		if !exists {
-			return s, fmt.Errorf("缺少 finish.message")
+			return s, fmt.Errorf("missing finish.message")
 		}
 	}
 	if _, ok := m["rollbackFor"]; ok {
 		if s.Action != "use" {
-			return s, fmt.Errorf("rollbackFor 仅适用于 use")
+			return s, fmt.Errorf("rollbackFor applies only to use")
 		}
 		if s.RollbackFor, err = requiredString(m, "rollbackFor"); err != nil {
 			return s, err
@@ -299,7 +299,7 @@ func parseStep(m map[string]any) (Step, error) {
 	}
 	if value, ok := m["rollbackForStatus"]; ok {
 		if s.RollbackFor == "" {
-			return s, fmt.Errorf("rollbackForStatus 需要 rollbackFor")
+			return s, fmt.Errorf("rollbackForStatus requires rollbackFor")
 		}
 		if text, ok := value.(string); ok {
 			s.RollbackStatuses = []string{text}
@@ -307,11 +307,11 @@ func parseStep(m map[string]any) (Step, error) {
 			return s, err
 		}
 		if len(s.RollbackStatuses) == 0 {
-			return s, fmt.Errorf("回滚状态列表为空")
+			return s, fmt.Errorf("rollback status list is empty")
 		}
 		for _, status := range s.RollbackStatuses {
 			if !slices.Contains([]string{"success", "failed", "cancelled"}, status) {
-				return s, fmt.Errorf("未知回滚状态 %s", status)
+				return s, fmt.Errorf("unknown rollback status %s", status)
 			}
 		}
 	}
@@ -320,20 +320,20 @@ func parseStep(m map[string]any) (Step, error) {
 func requiredString(m map[string]any, key string) (string, error) {
 	s, ok := m[key].(string)
 	if !ok || strings.TrimSpace(s) == "" {
-		return "", fmt.Errorf("%s 需要非空字符串", key)
+		return "", fmt.Errorf("%s must be a nonempty string", key)
 	}
 	return s, nil
 }
 func stringList(value any) ([]string, error) {
 	list, ok := asList(value)
 	if !ok {
-		return nil, fmt.Errorf("需要字符串数组")
+		return nil, fmt.Errorf("expected an array of strings")
 	}
 	result := make([]string, len(list))
 	for i, v := range list {
 		s, ok := v.(string)
 		if !ok {
-			return nil, fmt.Errorf("第 %d 项需要字符串", i+1)
+			return nil, fmt.Errorf("item %d must be a string", i+1)
 		}
 		result[i] = s
 	}

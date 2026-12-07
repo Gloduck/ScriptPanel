@@ -44,11 +44,11 @@ func (t *grantTarget) uuid(ctx context.Context, uid string) ([16]byte, error) {
 	var guid [16]byte
 	out, err := exec.CommandContext(ctx, "/usr/bin/dsmemberutil", "getuuid", "-u", uid).Output()
 	if err != nil {
-		return guid, fmt.Errorf("查询 UID %s 的 UUID: %w", uid, err)
+		return guid, fmt.Errorf("look up UUID for UID %s: %w", uid, err)
 	}
 	decoded, err := hex.DecodeString(strings.ReplaceAll(strings.TrimSpace(string(out)), "-", ""))
 	if err != nil || len(decoded) != len(guid) {
-		return guid, fmt.Errorf("无法识别 UID %s 的 UUID", uid)
+		return guid, fmt.Errorf("unrecognized UUID for UID %s", uid)
 	}
 	copy(guid[:], decoded)
 	t.uuids[uid] = guid
@@ -116,7 +116,7 @@ func (t *grantTarget) open(ctx context.Context, parent *os.File, path string, bi
 		return nil, false, nil
 	case unix.S_IFDIR, unix.S_IFREG:
 	default:
-		return nil, false, errors.New("不是普通文件或目录")
+		return nil, false, errors.New("not a regular file or directory")
 	}
 	ptr, err := unix.BytePtrFromString(name)
 	if err != nil {
@@ -143,7 +143,7 @@ func readMacACL(file macGrantFile) ([]byte, error) {
 		return nil, nil
 	}
 	if length > len(buf) || start < 12 || size < macACLHeader || start+size > length {
-		return nil, errors.New("无效的 macOS 访问 ACL")
+		return nil, errors.New("invalid macOS access ACL")
 	}
 	acl := buf[start : start+size]
 	count := binary.NativeEndian.Uint32(acl[36:])
@@ -151,7 +151,7 @@ func readMacACL(file macGrantFile) ([]byte, error) {
 		return nil, nil
 	} // KAUTH_FILESEC_NOACL
 	if binary.NativeEndian.Uint32(acl) != macACLMagic || size != macACLHeader+int(count)*macACESize {
-		return nil, errors.New("无法识别 macOS 访问 ACL")
+		return nil, errors.New("unrecognized macOS access ACL")
 	}
 	return acl, nil
 }
@@ -210,7 +210,7 @@ func (t *grantTarget) applyMac(ctx context.Context, file macGrantFile, ownerUID 
 		switch flags & 0xf {
 		case macDeny:
 			if rights&missing != 0 {
-				return false, errors.New("已有拒绝 ACE 与所需权限冲突")
+				return false, errors.New("an existing deny ACE conflicts with the requested access")
 			}
 		case macPermit:
 			missing &^= rights

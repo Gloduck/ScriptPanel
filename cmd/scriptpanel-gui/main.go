@@ -277,12 +277,12 @@ func (d *desktop) load(source string) {
 func (d *desktop) applyPreferences(p settings.Preferences) error {
 	cfg, err := d.cfg.SavePreferences(p)
 	if err != nil {
-		desktopLog.Logf(logging.Error, d.tr("log.save_settings"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
+		desktopLog.Logf(logging.Error, "Could not save settings: %s", engine.DiagnosticLogText(err))
 		return err
 	}
 	previous := d.cfg
 	d.cfg = cfg
-	setDesktopLogLevel(cfg.LogLevel, d.interfaceLocale())
+	setDesktopLogLevel(cfg.LogLevel)
 	sources := cfg.Sources()
 	if d.langOverride == "" && cfg.UILocale != d.interfaceLocale() {
 		d.refreshInterfaceLanguage(cfg.UILocale)
@@ -373,7 +373,7 @@ func (d *desktop) finishLoad(ctx context.Context, source string, result engine.S
 		level = logging.Error
 	}
 	for _, issue := range result.Issues {
-		desktopLog.Logf(level, d.tr("cli.sources.loadError"), engine.DiagnosticTextForLocale(issue, d.interfaceLocale()))
+		desktopLog.Logf(level, logging.LoadRulesError, engine.DiagnosticLogText(issue))
 	}
 	if result.Loaded == 0 && len(result.Issues) > 0 {
 		d.setSourceMessage("main.load_failed")
@@ -530,11 +530,11 @@ func (d *desktop) run(fn engine.Function, launcher *widget.Button) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	d.showRun(engine.Localized(fn.Title, d.lang), launcher)
-	desktopLog.Logf(logging.Info, d.tr("cli.run.started"), fn.ID)
+	desktopLog.Logf(logging.Info, logging.FunctionStarted, fn.ID)
 	go func() {
 		runtime := tools.New()
 		runtime.OnDiagnostic = func(level logging.Level, message string) {
-			desktopLog.Logf(level, d.tr("log.function_detail"), fn.ID, message)
+			desktopLog.Logf(level, "Function %s: %s", fn.ID, message)
 		}
 		runtime.OnDownloadProgress = func(done, total int64) {
 			fyne.Do(func() {
@@ -545,9 +545,9 @@ func (d *desktop) run(fn engine.Function, launcher *widget.Button) {
 		}
 		result := engine.RunLocalized(ctx, fn, d.lang, d.interfaceLocale(), &interaction{d}, runtime)
 		for _, diagnostic := range result.Diagnostics {
-			desktopLog.Logf(logging.Error, d.tr("log.function_detail"), fn.ID, diagnostic)
+			desktopLog.Logf(logging.Error, "Function %s: %s", fn.ID, diagnostic)
 		}
-		desktopLog.Logf(logging.Info, d.tr("cli.run.finished"), fn.ID, result.Status)
+		desktopLog.Logf(logging.Info, logging.FunctionFinished, fn.ID, result.Status)
 		cancel()
 		fyne.Do(func() {
 			d.cancel = nil
@@ -604,7 +604,7 @@ func byteSize(size int64) string {
 type interaction struct{ d *desktop }
 
 func (ui *interaction) Progress(step, title, status string) {
-	desktopLog.Logf(logging.Debug, ui.d.tr("cli.progress.step"), step, status)
+	desktopLog.Logf(logging.Debug, logging.StepProgress, step, status)
 	fyne.Do(func() {
 		ui.d.resetProgress()
 		if title == "" {
@@ -639,12 +639,17 @@ func (ui *interaction) Form(ctx context.Context, step, title string, fields []en
 }
 
 func main() {
+	logFile, logErr := openDesktopLog()
+	if logFile != nil {
+		defer logFile.Close()
+	}
 	config, configErr := settings.Load()
 	rules := flag.String("rules", "", "Open a YAML file, directory or GitHub repository at startup")
 	single := flag.Bool("single-window", false, "Show only the functions of one local or GitHub YAML file selected by --rules")
 	locale := flag.String("lang", config.Lang, "Display language, such as zh or en")
 	flag.Parse()
-	a := app.NewWithID("org.scriptpanel.desktop")
+	// 面板使用自己的便携配置，Fyne 的应用首选项只需保存在内存。
+	a := app.NewWithID("")
 	a.SetIcon(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
 	w := a.NewWindow("ScriptPanel")
 	d := &desktop{window: w, lang: *locale, uiLocale: config.UILocale, selected: -1, cfg: config, singleFile: *single}
@@ -657,12 +662,9 @@ func main() {
 			d.uiLocale = i18n.Resolve(*locale)
 		}
 	})
-	setDesktopLogLevel(config.LogLevel, d.interfaceLocale())
-	logFile, logErr := openDesktopLog()
+	setDesktopLogLevel(config.LogLevel)
 	if logErr != nil {
-		desktopLog.Logf(logging.Error, d.tr("log.open_log"), logErr)
-	} else {
-		defer logFile.Close()
+		desktopLog.Logf(logging.Error, "Could not open the desktop log: %v", engine.DiagnosticLogText(logErr))
 	}
 	w.SetContent(d.content())
 	w.SetCloseIntercept(func() {
@@ -680,10 +682,13 @@ func main() {
 	})
 	w.Resize(fyne.NewSize(880, 620))
 	if configErr != nil {
-		desktopLog.Logf(logging.Error, d.tr("log.read_config"), engine.DiagnosticTextForLocale(configErr, d.interfaceLocale()))
+		desktopLog.Logf(logging.Error, "Could not read the configuration: %s", engine.DiagnosticLogText(configErr))
 		d.setSourceMessage("main.config_unavailable")
 	}
 	d.openStartupSource(*rules)
+	if logErr != nil {
+		d.showInformation(d.tr("common.error"), fmt.Sprintf(d.tr("log.open_log"), logErr))
+	}
 	w.ShowAndRun()
 }
 
@@ -701,13 +706,21 @@ func (d *desktop) openStartupSource(source string) {
 	}
 }
 
+func loadRuleIcon(ctx context.Context, spec string) ([]byte, error) {
+	icon, err := shortcut.LoadIcon(ctx, spec)
+	if err != nil && ctx.Err() == nil {
+		desktopLog.Logf(logging.Warn, "LoadIcon: %s", engine.DiagnosticLogText(err))
+	}
+	return icon, err
+}
+
 func (d *desktop) setRuleIcon(r engine.Rule) {
 	d.window.SetIcon(fyne.NewStaticResource("scriptpanel.png", applicationIcon))
 	if r.Icon == "" {
 		return
 	}
 	go func() {
-		icon, err := shortcut.LoadIcon(context.Background(), r.Icon)
+		icon, err := loadRuleIcon(context.Background(), r.Icon)
 		if err == nil && len(icon) > 0 {
 			fyne.Do(func() {
 				if !d.closing && d.selected >= 0 && d.selected < len(d.rules) && d.rules[d.selected].Source == r.Source {

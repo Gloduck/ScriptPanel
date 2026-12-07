@@ -104,7 +104,7 @@ func (d *desktop) showForm(ctx context.Context, title string, fields []engine.Fi
 func (d *desktop) validationHint(err error) string {
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
-		desktopLog.Logf(logging.Warn, d.tr("log.validate_path"), engine.DiagnosticTextForLocale(err, d.interfaceLocale()))
+		desktopLog.Logf(logging.Warn, "Could not validate the selected path: %s", engine.DiagnosticLogText(err))
 		return d.tr("form.inaccessible_path")
 	}
 	return err.Error()

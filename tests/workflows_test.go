@@ -430,7 +430,8 @@ func TestCLIRuntimeDiagnosticsGoToStderr(t *testing.T) {
 	f := setup(t)
 	rule := f.rule(`      - {id: lookup, use: httpRequest, params: {method: "invalid method", url: "https://example.invalid"}}
       - {id: undo, use: readFile, params: {path: missing-rollback-file}, rollbackFor: lookup, rollbackForStatus: failed}`)
-	cmd := exec.Command(cli, "run", "--rules", rule, "--tool", "test", "--function", "run", "--lang", "zh")
+	cfg := f.write("ui.json", `{"uiLanguage":"zh"}`)
+	cmd := exec.Command(cli, "run", "--config", cfg, "--rules", rule, "--tool", "test", "--function", "run", "--log-level", "debug")
 	cmd.Dir = f.dir
 	var diag bytes.Buffer
 	cmd.Stderr = &diag
@@ -438,7 +439,12 @@ func TestCLIRuntimeDiagnosticsGoToStderr(t *testing.T) {
 	if err == nil || cmd.ProcessState.ExitCode() != 1 || len(out) != 0 {
 		t.Fatalf("exit=%v, stdout=%q, stderr=%q", err, out, diag.String())
 	}
-	for _, message := range []string{"invalid method", "missing-rollback-file"} {
+	for _, message := range []string{
+		"[info] Starting function run", "[debug] Step lookup (running)",
+		"[error] Step lookup:", "invalid method",
+		"[error] Rollback undo failed:", "missing-rollback-file",
+		"[info] Finished function run (failed)",
+	} {
 		if !strings.Contains(diag.String(), message) {
 			t.Errorf("标准错误缺少 %q：%s", message, diag.String())
 		}
@@ -496,7 +502,7 @@ func checkJavaUninstallRejectsParent(t *testing.T, rule string) {
 	}
 	log := f.call(rule, "java-env", "uninstall", false, []string{"SHELL=/bin/zsh", "ZDOTDIR=" + f.dir},
 		"--answers", f.write("answers.json", string(answers)), "--log-level", "debug")
-	if !strings.Contains(log, "invalidJdk (failed)") || strings.Contains(log, "步骤 deleteAccess (running)") || strings.Contains(log, "步骤 remove (running)") {
+	if !strings.Contains(log, "invalidJdk (failed)") || strings.Contains(log, "deleteAccess (running)") || strings.Contains(log, "remove (running)") {
 		t.Fatal(log)
 	}
 	f.assertFile("installations/keep", "unrelated")
@@ -576,7 +582,7 @@ functions:
 	}
 	out, diag := run("list")
 	want := "grouped  中文标题\n  Tools\n    install  install\n    update  update\n  默认组\n    current  current\n  Diagnostics\n    inspect  inspect\n"
-	if out != want || !strings.Contains(diag, "当前权限") {
+	if out != want || !strings.Contains(diag, "[info] Privilege:") {
 		t.Fatalf("stdout=%q, stderr=%q", out, diag)
 	}
 	override := f.write("other.yaml", strings.Replace(rule, "id: grouped", "id: other", 1))

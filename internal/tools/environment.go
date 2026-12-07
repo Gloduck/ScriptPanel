@@ -74,19 +74,19 @@ func parseChange(p Params, key string, deleting bool) (change, error) {
 		}
 	}
 	if !slices.Contains([]string{"set", "setExpanded", "prepend", "append", "remove"}, c.mode) {
-		return c, fmt.Errorf("未知模式 %s", c.mode)
+		return c, fmt.Errorf("unknown mode %s", c.mode)
 	}
 	if _, ok := p["expanded"]; ok {
-		return c, errors.New("expanded 已移除，请通过 mode 选择 set 或 setExpanded")
+		return c, errors.New("expanded is no longer supported; use mode set or setExpanded")
 	}
 	value, ok := p["value"]
 	if !ok {
-		return c, errors.New("缺少 value")
+		return c, errors.New("missing value")
 	}
 	if value != nil {
 		v, ok := value.(string)
 		if !ok || strings.ContainsRune(v, 0) {
-			return c, errors.New("环境变量值需要文本或 null")
+			return c, errors.New("environment variable value must be a string or null")
 		}
 		c.value = &v
 	}
@@ -94,12 +94,12 @@ func parseChange(p Params, key string, deleting bool) (change, error) {
 	case "set":
 	case "setExpanded":
 		if c.value == nil {
-			return c, errors.New("setExpanded 需要文本值")
+			return c, errors.New("setExpanded requires a string value")
 		}
 		c.mode, c.expanded = "set", true
 	default:
 		if c.value == nil || *c.value == "" || strings.ContainsRune(*c.value, os.PathListSeparator) {
-			return c, errors.New("路径项需要单个非空目录")
+			return c, errors.New("path entry must be a single non-empty directory")
 		}
 	}
 	return c, nil
@@ -159,14 +159,14 @@ func (c change) updated(old definition) (definition, error) {
 		return definition{*c.value, c.expanded, true}, nil
 	}
 	if !old.exists {
-		return old, fmt.Errorf("当前范围未定义环境变量 %s", c.k)
+		return old, fmt.Errorf("environment variable %s is undefined in this scope", c.k)
 	}
 	item := *c.value
 	template := old.expanded && references().MatchString(item)
 	if template {
 		for _, token := range references().FindAllString(item, -1) {
 			if referenceName(token) == c.k {
-				return old, errors.New("路径项不能操作变量自身的继承引用")
+				return old, errors.New("cannot modify the path entry that inherits the variable itself")
 			}
 		}
 	}
@@ -192,7 +192,7 @@ func (c change) updated(old definition) (definition, error) {
 	case "remove":
 		if count == len(parts) {
 			if hasAnchor {
-				return old, errors.New("含继承引用的路径列表中未显式列出目标项")
+				return old, errors.New("target is not an explicit entry in the path list with an inherited reference")
 			}
 			return old, nil
 		}
@@ -417,7 +417,7 @@ func (r *Runtime) editLivePath(c change, old definition, scope string) ([]livePa
 	if template && c.mode != "remove" {
 		item.value = (definition{raw, true, true}).value(r.environment)
 		if item.value == "" || strings.ContainsRune(item.value, os.PathListSeparator) {
-			return nil, errors.New("展开后的路径项必须是一个非空目录")
+			return nil, errors.New("expanded path entry must be a single non-empty directory")
 		}
 	}
 	_, _, anchored := inheritedParts(old.raw, c.k)
@@ -538,7 +538,7 @@ func (r *Runtime) envTool(ctx context.Context, name string, p Params) (any, erro
 		}
 	}
 	if scope != "run" && scope != "user" && scope != "system" {
-		return nil, fmt.Errorf("未知环境变量范围 %s", scope)
+		return nil, fmt.Errorf("unknown environment variable scope %s", scope)
 	}
 	if name == "checkEnvAccess" {
 		readable, writable := true, true
@@ -552,14 +552,14 @@ func (r *Runtime) envTool(ctx context.Context, name string, p Params) (any, erro
 		return Params{"readable": readable, "writable": writable}, nil
 	}
 	if _, ok := p["changes"]; ok {
-		return nil, fmt.Errorf("%s 每次只接受一个变量，不支持 changes", name)
+		return nil, fmt.Errorf("%s accepts one variable at a time and does not support changes", name)
 	}
 	key, err := str(p, "name")
 	if err != nil {
 		return nil, err
 	}
 	if !validEnvKey(key, scope) {
-		return nil, errors.New("无效变量名")
+		return nil, errors.New("invalid environment variable name")
 	}
 	key = envKey(key)
 	old := literalVariable(r.environment, key)

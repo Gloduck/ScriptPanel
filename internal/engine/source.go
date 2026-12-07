@@ -28,12 +28,12 @@ type sourceIssue struct {
 }
 
 func (e *sourceIssue) Error() string {
-	return e.LocalizedText("zh")
+	return e.LocalizedText("en")
 }
 func (e *sourceIssue) LocalizedText(locale string) string {
 	return fmt.Sprintf(i18n.Text(locale, "sources.loadError"), e.index, DiagnosticTextForLocale(e.err, locale))
 }
-func (e *sourceIssue) DiagnosticText() string { return e.Error() }
+func (e *sourceIssue) DiagnosticText() string { return e.LocalizedText("en") }
 func (e *sourceIssue) Unwrap() error          { return e.err }
 
 func LoadSources(ctx context.Context, sources []string, token string) SourceLoad {
@@ -91,7 +91,7 @@ func githubShorthand(source string) (string, error) {
 	}
 	params, err := url.ParseQuery(query)
 	if err != nil || params.Has("ref") || !validShorthandRef(ref) {
-		return "", errors.New("仓库简写需要一个有效的分支或标签，请只使用 @名称 或 ?ref=名称 中的一种写法")
+		return "", errors.New("repository shorthand requires a valid branch or tag specified with either @name or ?ref=name")
 	}
 	params.Set("ref", ref)
 	return "https://github.com/" + name + "?" + params.Encode(), nil
@@ -119,7 +119,7 @@ func GitHubSource(input string) (string, error) {
 			return "", err
 		}
 		if remote == "" {
-			return "", errors.New("请输入仓库名、所有者/仓库名或 GitHub HTTPS 链接，仓库名后可加 @分支或标签")
+			return "", errors.New("expected a repository name, owner/repo or GitHub HTTPS URL; repository names may include @branch or @tag")
 		}
 		source = remote
 	}

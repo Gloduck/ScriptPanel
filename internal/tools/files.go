@@ -30,7 +30,7 @@ func writeContent(dest string, data []byte, overwrite, requireExisting bool) err
 		return err
 	}
 	if meta != nil && !meta.Mode().IsRegular() {
-		return fmt.Errorf("目标不是普通文件 %s", dest)
+		return fmt.Errorf("destination is not a regular file: %s", dest)
 	}
 	f, err := os.CreateTemp(filepath.Dir(dest), ".scriptpanel-file-*")
 	if err != nil {
@@ -83,7 +83,7 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 			return nil, err
 		}
 		if !meta.IsDir() {
-			return nil, fmt.Errorf("%s 不是目录", from)
+			return nil, fmt.Errorf("%s is not a directory", from)
 		}
 		return Params{"path": dest}, atomicMove(from, dest, false)
 	}
@@ -108,7 +108,7 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 				return nil, err
 			}
 			if subject != "currentUser" && subject != "allUsers" {
-				return nil, fmt.Errorf("未知 traverseFor %q", subject)
+				return nil, fmt.Errorf("unknown traverseFor value %q", subject)
 			}
 		}
 		result, err := checkPathAccess(ctx, path, recursive)
@@ -144,7 +144,7 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 		case string:
 			data = []byte(v)
 		default:
-			return nil, errors.New("文件内容需要文本或字节")
+			return nil, errors.New("file content must be text or bytes")
 		}
 		return Params{"path": path}, writeContent(path, data, overwrite || name == "updateFile", name == "updateFile")
 	case "readFile":
@@ -171,7 +171,7 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 		}
 		if name == "deleteDirectory" {
 			if !meta.IsDir() && meta.Mode()&os.ModeSymlink == 0 {
-				return nil, fmt.Errorf("%s 不是目录", path)
+				return nil, fmt.Errorf("%s is not a directory", path)
 			}
 			recursive, err := boolParam(p, "recursive", false)
 			if err != nil {
@@ -181,7 +181,7 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 				return Params{"removed": true}, os.RemoveAll(path)
 			}
 		} else if meta.IsDir() {
-			return nil, fmt.Errorf("%s 是目录", path)
+			return nil, fmt.Errorf("%s is a directory", path)
 		}
 		return Params{"removed": true}, os.Remove(path)
 	case "listDirectory":
@@ -203,7 +203,7 @@ func (r *Runtime) fileTool(ctx context.Context, name string, p Params) (any, err
 	case "createDirectory":
 		return Params{"path": path}, os.MkdirAll(path, 0755)
 	default:
-		return nil, fmt.Errorf("未知文件工具 %s", name)
+		return nil, fmt.Errorf("unknown file tool %s", name)
 	}
 }
 
@@ -249,7 +249,7 @@ func checkPathAccess(ctx context.Context, path string, recursive bool) (Params, 
 		}
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s 不是普通文件或目录", path)
+		return nil, fmt.Errorf("%s is not a regular file or directory", path)
 	}
 	readable, writable, canCreateFile, err := pathPermissions(path, info.IsDir())
 	if err != nil {
@@ -294,7 +294,7 @@ func canDeletePath(ctx context.Context, path string, entry os.FileInfo, recursiv
 		return false, err
 	}
 	if !os.SameFile(entry, current) {
-		return false, fmt.Errorf("检查期间目录已变更: %s", path)
+		return false, fmt.Errorf("directory changed during inspection: %s", path)
 	}
 	for {
 		names, err := dir.Readdirnames(64)

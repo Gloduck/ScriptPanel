@@ -49,7 +49,7 @@ func loadCatalog(files fs.FS) (*catalog, error) {
 		}
 		tag, err := language.Parse(pack.Locale)
 		if err != nil || pack.Name == "" || len(pack.Messages) == 0 || c.messages[tag.String()] != nil {
-			return nil, fmt.Errorf("%s: 无效的界面语言包", path)
+			return nil, fmt.Errorf("%s: invalid interface language pack", path)
 		}
 		pack.Locale = tag.String()
 		c.languages = append(c.languages, pack.Language)
@@ -57,7 +57,7 @@ func loadCatalog(files fs.FS) (*catalog, error) {
 		tags = append(tags, tag)
 	}
 	if c.messages[fallback] == nil {
-		return nil, fmt.Errorf("缺少默认界面语言包 %s", fallback)
+		return nil, fmt.Errorf("missing default interface language pack %s", fallback)
 	}
 	c.matcher = language.NewMatcher(tags)
 	return c, nil

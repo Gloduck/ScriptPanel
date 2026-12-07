@@ -62,7 +62,7 @@ functions:
 	if err := os.WriteFile(filepath.Join(nested, "duplicate.yml"), []byte(first), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRules(LocalFileSystem{}, dir); err == nil || !strings.Contains(err.Error(), "重复的工具 ID hello") {
+	if _, err := LoadRules(LocalFileSystem{}, dir); err == nil || !strings.Contains(err.Error(), "duplicate tool ID hello") {
 		t.Fatalf("expected duplicate rule error, got %v", err)
 	}
 }
@@ -248,7 +248,7 @@ functions:
 	if out.Status != "cancelled" || len(out.RollbackErrors) != 1 || !reflect.DeepEqual(runtime.names, want) {
 		t.Fatalf("%+v calls=%v", out, runtime.names)
 	}
-	if out.Message != "" || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "undo failure") {
+	if out.Message != "" || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "Rollback undoB failed: undo failure") {
 		t.Fatalf("取消后的结果正文 %q，诊断 %v", out.Message, out.Diagnostics)
 	}
 }
@@ -267,7 +267,7 @@ functions:
 	}
 	runtime := &calls{}
 	out := Run(context.Background(), rule.Functions[0], "zh", silentForms{}, runtime)
-	if out.Status != "failed" || out.Message != "" || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "undo failure") {
+	if out.Status != "failed" || out.Message != "" || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "Step request: undo failure") {
 		t.Fatalf("运行结果 %+v", out)
 	}
 	if _, exists := out.Outputs["request"]; exists || !reflect.DeepEqual(runtime.names, []string{"broken", "restore"}) {
@@ -291,11 +291,11 @@ functions:
 		t.Fatal(err)
 	}
 	failed := Run(context.Background(), rule.Functions[0], "zh", silentForms{}, &calls{})
-	if failed.Status != "failed" || failed.Message != "安装失败" || !strings.Contains(strings.Join(failed.Diagnostics, "\n"), "undo failure") {
+	if failed.Status != "failed" || failed.Message != "安装失败" || !strings.Contains(strings.Join(failed.Diagnostics, "\n"), "Rollback undo failed: undo failure") {
 		t.Fatalf("失败结果与回滚提示：%+v", failed)
 	}
 	cleanup := Run(context.Background(), rule.Functions[1], "zh", silentForms{}, &calls{cleanupErr: errors.New("cleanup detail")})
-	if cleanup.Status != "failed" || cleanup.Message != "" || !strings.Contains(strings.Join(cleanup.Diagnostics, "\n"), "cleanup detail") {
+	if cleanup.Status != "failed" || cleanup.Message != "" || !strings.Contains(strings.Join(cleanup.Diagnostics, "\n"), "Could not clean up temporary directories: cleanup detail") {
 		t.Fatalf("清理失败：%+v", cleanup)
 	}
 }

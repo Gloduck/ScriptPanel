@@ -141,7 +141,7 @@ func readAccessACL(path string) ([]aclEntry, error) {
 		return nil, err
 	}
 	if size < 4 || size > len(data) || size%8 != 4 || binary.LittleEndian.Uint32(data) != 2 {
-		return nil, errors.New("无法识别 POSIX 访问 ACL")
+		return nil, errors.New("unrecognized POSIX access ACL")
 	}
 	var acl []aclEntry
 	for pos := 4; pos < size; pos += 8 {
@@ -149,7 +149,7 @@ func readAccessACL(path string) ([]aclEntry, error) {
 		acl = append(acl, entry)
 	}
 	if len(acl) < 3 || acl[0].tag != aclOwner || acl[len(acl)-1].tag != aclOther {
-		return nil, errors.New("不完整的 POSIX 访问 ACL")
+		return nil, errors.New("incomplete POSIX access ACL")
 	}
 	return acl, nil
 }

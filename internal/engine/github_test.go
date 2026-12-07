@@ -200,7 +200,7 @@ func TestGitHubAPIRateLimitMessage(t *testing.T) {
 		return r, nil
 	})}
 	_, err := LoadRules(&githubFS{ctx: context.Background(), client: client}, "https://github.com/o/r")
-	if err == nil || !strings.Contains(err.Error(), "限流") || !strings.Contains(err.Error(), "2023-11-14T22:13:20Z") {
+	if err == nil || !strings.Contains(err.Error(), "rate limit") || !strings.Contains(err.Error(), "2023-11-14T22:13:20Z") {
 		t.Fatal(err)
 	}
 }

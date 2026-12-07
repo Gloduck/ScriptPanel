@@ -82,11 +82,11 @@ func validateText(v any) error {
 	}
 	m, ok := v.(map[string]any)
 	if !ok || len(m) == 0 {
-		return fmt.Errorf("需要文本或非空语言映射")
+		return fmt.Errorf("expected text or a nonempty language mapping")
 	}
 	for k, v := range m {
 		if _, ok := v.(string); !ok || k == "" {
-			return fmt.Errorf("语言映射的键和值需要文本")
+			return fmt.Errorf("language mapping keys and values must be strings")
 		}
 	}
 	return nil
@@ -105,7 +105,7 @@ func boolOr(m map[string]any, k string, d bool) (bool, error) {
 	}
 	b, ok := v.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s 需要布尔值", k)
+		return false, fmt.Errorf("%s must be a boolean", k)
 	}
 	return b, nil
 }
@@ -126,11 +126,11 @@ func (e *Expressions) resolveFormFields(raw any, scope expressionScope) (any, er
 				if condition, found := option["when"]; found {
 					v, err := e.resolve(condition, scope)
 					if err != nil {
-						return nil, fmt.Errorf("字段 %v 的选项 when: %w", field["key"], err)
+						return nil, fmt.Errorf("field %v option condition: %w", field["key"], err)
 					}
 					show, ok := v.(bool)
 					if !ok {
-						return nil, fmt.Errorf("字段 %v 的选项 when 需要布尔值", field["key"])
+						return nil, fmt.Errorf("field %v option condition must be a boolean", field["key"])
 					}
 					if !show {
 						continue
@@ -152,7 +152,7 @@ func (e *Expressions) resolveFormFields(raw any, scope expressionScope) (any, er
 func PrepareFields(definitions any, locale string) ([]Field, error) {
 	array, ok := asList(definitions)
 	if !ok {
-		return nil, fmt.Errorf("fields 需要数组")
+		return nil, fmt.Errorf("fields must be an array")
 	}
 	var fields []Field
 	seen := map[string]bool{}
@@ -160,10 +160,10 @@ func PrepareFields(definitions any, locale string) ([]Field, error) {
 		m, _ := item.(map[string]any)
 		f, err := prepareField(m, locale)
 		if err != nil {
-			return nil, fmt.Errorf("字段 %v: %w", m["key"], err)
+			return nil, fmt.Errorf("field %v: %w", m["key"], err)
 		}
 		if seen[f.Key] {
-			return nil, fmt.Errorf("重复的字段 %s", f.Key)
+			return nil, fmt.Errorf("duplicate field %s", f.Key)
 		}
 		seen[f.Key] = true
 		fields = append(fields, f)
@@ -194,26 +194,26 @@ func prepareField(m map[string]any, locale string) (f Field, err error) {
 			return f, err
 		}
 		if f.Mode != "file" && f.Mode != "directory" {
-			return f, fmt.Errorf("未知文件选择模式 %s", f.Mode)
+			return f, fmt.Errorf("unknown file selection mode %s", f.Mode)
 		}
 	}
 	if f.Kind != "file" {
 		for _, key := range []string{"mode", "multiple", "extensions"} {
 			if _, ok := m[key]; ok {
-				return f, fmt.Errorf("%s 仅适用于文件字段", key)
+				return f, fmt.Errorf("%s applies only to file fields", key)
 			}
 		}
 	}
 	if v, ok := m["extensions"]; ok {
 		if f.Mode != "file" {
-			return f, fmt.Errorf("目录模式不适用 extensions")
+			return f, fmt.Errorf("extensions cannot be used in directory mode")
 		}
 		if f.Extensions, err = stringList(v); err != nil {
 			return f, err
 		}
 		for _, s := range f.Extensions {
 			if len(s) < 2 || s[0] != '.' || strings.ContainsAny(s, "/\\") {
-				return f, fmt.Errorf("无效文件后缀 %s", s)
+				return f, fmt.Errorf("invalid file extension %s", s)
 			}
 		}
 	}
@@ -224,7 +224,7 @@ func prepareField(m map[string]any, locale string) (f Field, err error) {
 		}
 	case "input", "textarea", "number", "date", "bool", "file":
 	default:
-		return f, fmt.Errorf("未知字段类型 %s", f.Kind)
+		return f, fmt.Errorf("unknown field type %s", f.Kind)
 	}
 	f.Value = m["value"]
 	if f.Value == nil {
@@ -242,7 +242,7 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 			m, _ := v.(map[string]any)
 			visible, err := boolOr(m, "when", true)
 			if err != nil {
-				return nil, fmt.Errorf("选项: %w", err)
+				return nil, fmt.Errorf("option: %w", err)
 			}
 			if !visible {
 				continue
@@ -252,7 +252,7 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 			}
 			value, ok := m["value"]
 			if !ok {
-				return nil, fmt.Errorf("选项缺少 value")
+				return nil, fmt.Errorf("option is missing a value")
 			}
 			options = append(options, Choice{Localized(m["label"], locale), value})
 		}
@@ -261,7 +261,7 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 	m, _ := source.(map[string]any)
 	rows, ok := asList(m["from"])
 	if !ok {
-		return nil, fmt.Errorf("options.from 需要数组")
+		return nil, fmt.Errorf("options.from must be an array")
 	}
 	_, hasLabel := m["labelKey"]
 	_, hasValue := m["valueKey"]
@@ -269,7 +269,7 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 		for _, row := range rows {
 			text, ok := row.(string)
 			if !ok {
-				return nil, fmt.Errorf("省略 labelKey 和 valueKey 时 options.from 必须是字符串数组")
+				return nil, fmt.Errorf("options.from must be an array of strings when labelKey and valueKey are omitted")
 			}
 			options = append(options, Choice{text, text})
 		}
@@ -287,11 +287,11 @@ func prepareChoices(source any, locale string) ([]Choice, error) {
 		label, _ := objectField(row, labelKey)
 		text, ok := label.(string)
 		if !ok {
-			return nil, fmt.Errorf("%s 需要文本", labelKey)
+			return nil, fmt.Errorf("%s must be text", labelKey)
 		}
 		value, exists := objectField(row, valueKey)
 		if !exists {
-			return nil, fmt.Errorf("选项缺少 %s", valueKey)
+			return nil, fmt.Errorf("option is missing %s", valueKey)
 		}
 		options = append(options, Choice{text, value})
 	}
@@ -312,8 +312,7 @@ func SubmitLocalized(fields []Field, data map[string]any, uiLocale string) (map[
 		v, err := f.validate(value, uiLocale)
 		if err != nil {
 			cause := fmt.Errorf(i18n.Text(uiLocale, "forms.validation.fieldError"), f.Key, err)
-			summary := fmt.Sprintf(i18n.Text(uiLocale, "forms.validation.diagnostic"), f.Key, f.Kind)
-			return nil, WithDiagnostic(cause, summary)
+			return nil, &diagnosticError{cause: TraceError(cause), key: "forms.validation.diagnostic", args: []any{f.Key, f.Kind}}
 		}
 		output[f.Key] = v
 	}

@@ -36,14 +36,14 @@ func percentVariable(env []string) string {
 
 func batchWord(value, percent string, executable bool) (string, error) {
 	if strings.ContainsRune(value, '"') || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-		return "", fmt.Errorf("批处理路径和参数不能包含双引号或控制字符")
+		return "", fmt.Errorf("batch file paths and arguments cannot contain double quotes or control characters")
 	}
 	quoted := executable || value == "" || strings.IndexFunc(value, func(r rune) bool {
 		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(`-._+/:\`, r))
 	}) >= 0
 	if quoted && strings.HasSuffix(value, `\`) {
 		// 批处理的 %~1 和转发 %* 的原生程序对引号前的反斜杠解释不同。
-		return "", fmt.Errorf("批处理参数需要加引号时不能以反斜杠结尾")
+		return "", fmt.Errorf("a batch argument that requires quoting cannot end with a backslash")
 	}
 	if quoted {
 		return `"` + strings.ReplaceAll(value, "%", "%"+percent+"%") + `"`, nil
@@ -81,7 +81,7 @@ func processCommand(executable string, args, env []string) (*exec.Cmd, error) {
 	line.WriteByte('"')
 	commandLine := line.String()
 	if len(utf16.Encode([]rune(commandLine))) > 8191 {
-		return nil, fmt.Errorf("批处理命令行超出 8191 个 UTF-16 单元")
+		return nil, fmt.Errorf("batch command line exceeds 8191 UTF-16 code units")
 	}
 	cmd := exec.Command(filepath.Join(system, "cmd.exe"))
 	cmd.Env = env
@@ -129,7 +129,7 @@ func startInJob(cmd *exec.Cmd, job windows.Handle) error {
 		_, e = windows.ResumeThread(handle)
 		return e
 	}
-	return fmt.Errorf("无法获取初始线程: %w", err)
+	return fmt.Errorf("could not get the initial thread: %w", err)
 }
 func managedRun(ctx context.Context, cmd *exec.Cmd) error {
 	if err := ctx.Err(); err != nil {

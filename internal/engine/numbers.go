@@ -16,14 +16,14 @@ var decimalText = regexp.MustCompile(`^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][
 func parseDecimal(text string) (any, error) {
 	text = strings.TrimSpace(text)
 	if !decimalText.MatchString(text) {
-		return nil, fmt.Errorf("toNumber 需要十进制数字文本")
+		return nil, fmt.Errorf("toNumber requires a decimal number in text")
 	}
 	if n, err := strconv.ParseInt(text, 10, 64); err == nil {
 		return n, nil
 	}
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		return nil, fmt.Errorf("toNumber 超出数值范围")
+		return nil, fmt.Errorf("toNumber result is out of range")
 	}
 	if !strings.ContainsAny(text, ".eE") {
 		// 大于 int64 的整数仍沿用引擎的 json.Number，比较与输出保留所有数字。
@@ -36,7 +36,7 @@ func parseDecimal(text string) (any, error) {
 func formatNumber(value any) (string, error) {
 	if n, ok := value.(json.Number); ok {
 		if !decimalText.MatchString(n.String()) {
-			return "", fmt.Errorf("toString 需要有效数字")
+			return "", fmt.Errorf("toString requires a valid number")
 		}
 		return n.String(), nil
 	}
@@ -52,7 +52,7 @@ func formatNumber(value any) (string, error) {
 			return strconv.FormatFloat(f, 'g', -1, v.Type().Bits()), nil
 		}
 	}
-	return "", fmt.Errorf("toString 需要有限数字")
+	return "", fmt.Errorf("toString requires a finite number")
 }
 
 func integerBase(value any) (int, bool) {
@@ -73,16 +73,16 @@ func integerBase(value any) (int, bool) {
 func convertBase(args []any) (any, error) {
 	text, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("convertBase 的第一个参数需要整数文本")
+		return nil, fmt.Errorf("convertBase requires an integer string as its first argument")
 	}
 	from, fromOK := integerBase(args[1])
 	to, toOK := integerBase(args[2])
 	if !fromOK || !toOK {
-		return nil, fmt.Errorf("convertBase 的进制必须是 2 至 36 的整数")
+		return nil, fmt.Errorf("convertBase requires integer bases from 2 to 36")
 	}
 	n, ok := new(big.Int).SetString(text, from)
 	if !ok {
-		return nil, fmt.Errorf("convertBase 的输入不是有效的 %d 进制整数", from)
+		return nil, fmt.Errorf("convertBase input is not a valid base-%d integer", from)
 	}
 	return n.Text(to), nil
 }

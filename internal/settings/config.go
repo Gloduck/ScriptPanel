@@ -114,7 +114,7 @@ func readConfigFile(path string) (configFile, error) {
 	if configMissing(err) {
 		// 悬空符号链接是已存在但无法读取的配置，不能跳过。
 		if _, statErr := os.Lstat(path); statErr == nil {
-			return configFile{}, fmt.Errorf("%s: 配置链接的目标不存在", path)
+			return configFile{}, fmt.Errorf("%s: configuration symlink target does not exist", path)
 		} else if !configMissing(statErr) {
 			return configFile{}, statErr
 		}
@@ -134,7 +134,7 @@ func parseConfigFile(path string, data []byte) (configFile, error) {
 		return configFile{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if values == nil {
-		return configFile{}, fmt.Errorf("%s: 配置需要 JSON 对象", path)
+		return configFile{}, fmt.Errorf("%s: configuration must be a JSON object", path)
 	}
 	cfg := values.Config
 	if values.UILanguage != nil {

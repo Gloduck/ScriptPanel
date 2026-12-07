@@ -36,13 +36,13 @@ func requestError(operation string, target *url.URL, err error) error {
 	var errno syscall.Errno
 	switch {
 	case errors.Is(err, context.Canceled):
-		summary += ": 请求已取消"
+		summary += ": request cancelled"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
-		summary += ": 请求超时"
+		summary += ": request timed out"
 	case errors.As(err, &dns):
-		summary += ": DNS 解析失败"
+		summary += ": DNS lookup failed"
 	case errors.As(err, &cert):
-		summary += ": TLS 证书校验失败"
+		summary += ": TLS certificate verification failed"
 	case errors.As(err, &errno):
 		summary += ": " + errno.Error()
 	}
@@ -52,10 +52,10 @@ func requestError(operation string, target *url.URL, err error) error {
 func webURL(s string, secure bool) (*url.URL, error) {
 	u, err := url.Parse(s)
 	if err != nil {
-		return nil, engine.WithDiagnostic(err, "请求地址格式无效")
+		return nil, engine.WithDiagnostic(err, "invalid request URL")
 	}
 	if u.Host == "" || !(u.Scheme == "https" || !secure && u.Scheme == "http") {
-		return nil, engine.WithDiagnostic(fmt.Errorf("无效的请求地址或协议 %q", s), "请求地址或协议无效")
+		return nil, engine.WithDiagnostic(fmt.Errorf("invalid request URL or scheme %q", s), "invalid request URL or scheme")
 	}
 	return u, nil
 }
@@ -65,7 +65,7 @@ func requestAddress(p map[string]any) (*url.URL, error) {
 	var err error
 	if _, ok := p["url"]; ok {
 		if p["base"] != nil || p["path"] != nil {
-			return nil, errors.New("url 与 base/path 不能同时使用")
+			return nil, errors.New("url and base/path are mutually exclusive")
 		}
 		raw, e := paramText(p, "url")
 		if e != nil {
@@ -83,14 +83,14 @@ func requestAddress(p map[string]any) (*url.URL, error) {
 		}
 		path, ok := p["path"].(string)
 		if !ok {
-			return nil, errors.New("path 需要字符串")
+			return nil, errors.New("path must be a string")
 		}
 		relative, e := url.Parse(path)
 		if e != nil {
-			return nil, engine.WithDiagnostic(e, "请求路径格式无效")
+			return nil, engine.WithDiagnostic(e, "invalid request path")
 		}
 		if relative.IsAbs() || relative.Host != "" {
-			return nil, errors.New("path 必须是相对地址")
+			return nil, errors.New("path must be a relative URL")
 		}
 		u, err = webURL(baseURL.ResolveReference(relative).String(), false)
 	}
@@ -100,7 +100,7 @@ func requestAddress(p map[string]any) (*url.URL, error) {
 	if p["query"] != nil {
 		query, ok := p["query"].(map[string]any)
 		if !ok {
-			return nil, errors.New("query 需要映射")
+			return nil, errors.New("query must be a map")
 		}
 		pairs := u.Query()
 		for key, value := range query {
@@ -163,7 +163,7 @@ func (r *Runtime) sendRequest(ctx context.Context, client *http.Client, p map[st
 	if p["headers"] != nil {
 		headers, ok := p["headers"].(map[string]any)
 		if !ok {
-			return nil, errors.New("headers 需要映射")
+			return nil, errors.New("headers must be a map")
 		}
 		for name, v := range headers {
 			values, ok := v.([]any)
@@ -188,12 +188,12 @@ func (r *Runtime) sendRequest(ctx context.Context, client *http.Client, p map[st
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, requestError("发送 HTTP 请求失败", u, err)
+		return nil, requestError("could not send HTTP request", u, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, requestError("读取 HTTP 响应失败", u, err)
+		return nil, requestError("could not read HTTP response", u, err)
 	}
 	headers := map[string]any{}
 	for k, vs := range resp.Header {
@@ -217,7 +217,8 @@ func (r *Runtime) sendRequest(ctx context.Context, client *http.Client, p map[st
 		if resp.StatusCode >= 500 {
 			level = logging.Error
 		}
-		r.OnDiagnostic(level, fmt.Sprintf("httpRequest: HTTP %d", resp.StatusCode))
+		status := fmt.Errorf("httpRequest: HTTP %d", resp.StatusCode)
+		r.OnDiagnostic(level, engine.DiagnosticLogText(status))
 	}
 	return map[string]any{"statusCode": resp.StatusCode, "headers": headers, "body": data}, nil
 }
@@ -256,17 +257,17 @@ func serverFilename(resp *http.Response) string {
 func getDownload(ctx context.Context, client *http.Client, location *url.URL) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if err != nil {
-		return nil, requestError("创建下载请求失败", location, err)
+		return nil, requestError("could not create download request", location, err)
 	}
 	// 校验的是远端发布的文件字节，网络库不应透明地改变内容编码。
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, requestError("发送下载请求失败", location, err)
+		return nil, requestError("could not send download request", location, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
-		return nil, fmt.Errorf("下载失败，HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("download failed with HTTP %d", resp.StatusCode)
 	}
 	return resp, nil
 }
@@ -327,7 +328,7 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 			return nil, err
 		}
 		if !safeDownloadName(name) {
-			return nil, fmt.Errorf("无效的下载文件名 %q", name)
+			return nil, fmt.Errorf("invalid download filename %q", name)
 		}
 	}
 	var directory string
@@ -387,10 +388,10 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 	if !replace {
 		_, e := os.Lstat(dest)
 		if e == nil {
-			return nil, engine.WithDiagnostic(fmt.Errorf("下载目标已存在 %q", dest), "下载目标已存在")
+			return nil, engine.WithDiagnostic(fmt.Errorf("download destination already exists: %q", dest), "download destination already exists")
 		}
 		if !os.IsNotExist(e) {
-			return nil, requestError("检查下载目标失败", mainURL, e)
+			return nil, requestError("could not check download destination", mainURL, e)
 		}
 	}
 	var output io.Writer = partial
@@ -398,10 +399,10 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 		output = io.MultiWriter(partial, check.digest)
 	}
 	if err = copyDownload(output, checkedReader{ctx, resp.Body}, resp.ContentLength, r.OnDownloadProgress); err != nil {
-		return nil, requestError("传输下载文件失败", mainURL, err)
+		return nil, requestError("could not transfer download", mainURL, err)
 	}
 	if err = resp.Body.Close(); err != nil {
-		return nil, requestError("关闭下载响应失败", mainURL, err)
+		return nil, requestError("could not close download response", mainURL, err)
 	}
 	if check != nil && check.manifest != nil {
 		res, e := getDownload(ctx, client, check.manifest)
@@ -411,11 +412,11 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 		defer res.Body.Close()
 		check.expected, err = check.matchManifest(res.Body, original)
 		if err != nil {
-			return nil, requestError("读取或匹配下载校验清单失败", check.manifest, err)
+			return nil, requestError("could not read or match the checksum manifest", check.manifest, err)
 		}
 	}
 	if check != nil && check.expected != hex.EncodeToString(check.digest.Sum(nil)) {
-		return nil, fmt.Errorf("%s 校验失败", check.label)
+		return nil, fmt.Errorf("%s checksum mismatch", check.label)
 	}
 	if err = partial.Sync(); err != nil {
 		return nil, err
@@ -427,7 +428,7 @@ func (r *Runtime) performDownload(ctx context.Context, client *http.Client, p ma
 		return nil, err
 	}
 	if err = atomicMove(partial.Name(), dest, replace); err != nil {
-		return nil, requestError("保存下载文件失败", mainURL, err)
+		return nil, requestError("could not save download", mainURL, err)
 	}
 	result := map[string]any{"path": dest}
 	if isTemp {
@@ -454,10 +455,10 @@ func (r *Runtime) httpTool(ctx context.Context, name string, p map[string]any) (
 			return http.ErrUseLastResponse
 		}
 		if download && req.URL.Scheme != "https" {
-			return errors.New("下载仅允许 HTTPS 重定向")
+			return errors.New("downloads only allow HTTPS redirects")
 		}
 		if len(via) >= 10 {
-			return errors.New("重定向次数过多")
+			return errors.New("too many redirects")
 		}
 		return nil
 	}}
@@ -467,5 +468,5 @@ func (r *Runtime) httpTool(ctx context.Context, name string, p map[string]any) (
 	if name == "httpRequest" {
 		return r.sendRequest(ctx, client, p)
 	}
-	return nil, fmt.Errorf("未知网络工具 %q", name)
+	return nil, fmt.Errorf("unknown network tool %q", name)
 }

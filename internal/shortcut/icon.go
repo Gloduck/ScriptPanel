@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"scriptpanel/internal/engine"
 	"time"
 
 	"github.com/fyne-io/image/ico"
@@ -36,38 +38,38 @@ func LoadIcon(ctx context.Context, spec string) ([]byte, error) {
 	var data []byte
 	if strings.HasPrefix(spec, "<") {
 		if len(spec) > maxIconBytes {
-			return nil, errors.New("SVG 图标过大")
+			return nil, errors.New("SVG icon is too large")
 		}
 		data = []byte(spec)
 	} else {
 		u, err := url.Parse(spec)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-			return nil, errors.New("图标需要 HTTPS 地址或内联 SVG")
+			return nil, errors.New("icon must be an HTTPS URL or inline SVG")
 		}
 		req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 		if err != nil {
-			return nil, errors.New("图标地址无效")
+			return nil, errors.New("invalid icon URL")
 		}
 		client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 8 || next.URL.Scheme != "https" || next.URL.User != nil {
-				return errors.New("图标重定向无效")
+				return errors.New("invalid icon redirect")
 			}
 			return nil
 		}}
 		res, err := client.Do(req)
 		if err != nil {
-			return nil, errors.New("图标下载失败")
+			return nil, errors.New("could not download icon")
 		}
 		defer res.Body.Close()
 		if res.StatusCode != 200 {
-			return nil, fmt.Errorf("图标请求返回 HTTP %d", res.StatusCode)
+			return nil, fmt.Errorf("icon request returned HTTP %d", res.StatusCode)
 		}
 		data, err = io.ReadAll(io.LimitReader(res.Body, maxIconBytes+1))
 		if err != nil {
 			return nil, err
 		}
 		if len(data) > maxIconBytes {
-			return nil, errors.New("图标过大")
+			return nil, errors.New("icon is too large")
 		}
 	}
 	return renderIcon(data)
@@ -78,7 +80,7 @@ func renderIcon(data []byte) (out []byte, err error) {
 	defer func() {
 		if recover() != nil {
 			out = nil
-			err = errors.New("图标数据无效")
+			err = engine.TraceError(errors.New("invalid icon data"))
 		}
 	}()
 	const size = 256
@@ -100,7 +102,7 @@ func renderIcon(data []byte) (out []byte, err error) {
 		for {
 			token, err := dec.Token()
 			if err != nil {
-				return nil, errors.New("无效的 SVG 图标")
+				return nil, errors.New("invalid SVG icon")
 			}
 			if el, ok := token.(xml.StartElement); ok {
 				start = el
@@ -108,15 +110,15 @@ func renderIcon(data []byte) (out []byte, err error) {
 			}
 		}
 		if start.Name.Local != "svg" {
-			return nil, errors.New("图标需要 SVG 或 ICO")
+			return nil, errors.New("icon must be SVG or ICO")
 		}
 		icon, err := oksvg.ReadIconStream(bytes.NewReader(data))
 		if err != nil {
-			return nil, err
+			return nil, engine.WithDiagnostic(err, "invalid SVG icon")
 		}
 		w, h := icon.ViewBox.W, icon.ViewBox.H
 		if !(w > 0 && h > 0) || math.IsInf(w, 0) || math.IsInf(h, 0) {
-			return nil, errors.New("SVG 图标尺寸无效")
+			return nil, errors.New("invalid SVG icon dimensions")
 		}
 		scale := size / math.Max(w, h)
 		icon.SetTarget((size-w*scale)/2, (size-h*scale)/2, w*scale, h*scale)
@@ -130,7 +132,7 @@ func renderIcon(data []byte) (out []byte, err error) {
 }
 
 func decodeICO(data []byte) (image.Image, error) {
-	invalid := errors.New("无效的 ICO 图标")
+	invalid := errors.New("invalid ICO icon")
 	if len(data) < 6 {
 		return nil, invalid
 	}

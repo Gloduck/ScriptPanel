@@ -7,6 +7,8 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
+	"scriptpanel/internal/engine"
+	"scriptpanel/internal/logging"
 )
 
 func (d *desktop) askAccessToken(retry func(string, bool)) {
@@ -41,6 +43,7 @@ func (d *desktop) saveAccessToken(value string) {
 	prefs.GitHubToken = value
 	cfg, err := d.cfg.SavePreferences(prefs)
 	if err != nil {
+		desktopLog.Logf(logging.Error, "Could not save settings: %s", engine.DiagnosticLogText(err))
 		d.showInformation(d.tr("auth.unsaved_title"), d.tr("auth.unsaved"))
 		return
 	}

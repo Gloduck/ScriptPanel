@@ -224,14 +224,14 @@ func readProfile(path string) (profile, error) {
 	line, rest, _ := strings.Cut(p.text[i+len(markerStart):], "\n")
 	raw, ok := strings.CutPrefix(line, "# ")
 	if !ok {
-		return p, errors.New("环境变量区块缺少元数据")
+		return p, errors.New("environment block is missing metadata")
 	}
 	if err = json.Unmarshal([]byte(raw), &p.managed.values); err != nil || p.managed.values == nil {
-		return p, errors.New("环境变量区块的元数据无效")
+		return p, errors.New("invalid environment block metadata")
 	}
 	for k := range p.managed.values {
 		if !validName(k) {
-			return p, fmt.Errorf("无效变量名 %q", k)
+			return p, fmt.Errorf("invalid environment variable name %q", k)
 		}
 	}
 	line, tail, _ := strings.Cut(rest, "\n")
@@ -250,7 +250,7 @@ func readProfile(path string) (profile, error) {
 		}
 		for name, plan := range extra {
 			if !validName(name) || name == "PATH" || plan == nil {
-				return p, errors.New("无效的路径变量元数据")
+				return p, errors.New("invalid path variable metadata")
 			}
 			p.managed.paths[name] = plan
 		}
@@ -258,17 +258,17 @@ func readProfile(path string) (profile, error) {
 	}
 	if strings.HasPrefix(line, "# expanded ") {
 		if err = json.Unmarshal([]byte(strings.TrimPrefix(line, "# expanded ")), &p.managed.expanded); err != nil || p.managed.expanded == nil {
-			return p, errors.New("环境变量引用元数据无效")
+			return p, errors.New("invalid environment variable reference metadata")
 		}
 		for k, yes := range p.managed.expanded {
 			if !yes || p.managed.values[k] == nil {
-				return p, errors.New("无效的可展开环境变量")
+				return p, errors.New("invalid expandable environment variable")
 			}
 		}
 	}
 	for _, plan := range p.managed.paths {
 		if plan.Template != nil && plan.Template.Scope != "user" && plan.Template.Scope != "system" {
-			return p, errors.New("无效的路径模板范围")
+			return p, errors.New("invalid path template scope")
 		}
 	}
 	block := p.managed.block()
@@ -277,11 +277,11 @@ func readProfile(path string) (profile, error) {
 		block = p.managed.render(quoteExpanded)
 	}
 	if block == "" || !strings.HasPrefix(p.text[i:], block) {
-		return p, errors.New("面板维护的环境配置已被修改")
+		return p, errors.New("the managed environment configuration was modified")
 	}
 	p.end = i + len(block)
 	if strings.Contains(p.text[p.end:], markerStart) {
-		return p, errors.New("发现多个环境配置区块")
+		return p, errors.New("multiple environment configuration blocks found")
 	}
 	return p, nil
 }
@@ -340,7 +340,7 @@ func readPersistent(scope, key string) (definition, definition, error) {
 		return definition{}, definition{}, nil
 	}
 	if d.opaque[key] {
-		return definition{}, definition{}, fmt.Errorf("无法安全解析 shell 中的 %s 声明", key)
+		return definition{}, definition{}, fmt.Errorf("cannot safely parse the shell declaration for %s", key)
 	}
 	return d.definitions[key], literalVariable(d.assigned, key), nil
 }
@@ -384,7 +384,7 @@ func (p profile) updated(scope string, c change, old, next definition) (managed,
 			for _, token := range unixReference.FindAllString(raw, -1) {
 				if referenceName(token) == c.k {
 					if _, _, ok := inheritedParts(raw, c.k); !ok {
-						return m, errors.New("无法无损编辑复合或重复的继承引用")
+						return m, errors.New("cannot edit compound or repeated inherited references without losing their meaning")
 					}
 				}
 			}
@@ -491,10 +491,10 @@ func (r *Runtime) commitPersistent(scope string, c change, original, next defini
 		stored = definition{}
 	}
 	if d.exported[c.k] && d.opaque[c.k] {
-		return errors.New("无法无损编辑现有 shell 声明")
+		return errors.New("cannot edit the existing shell declaration without losing its meaning")
 	}
 	if stored != original {
-		return errors.New("环境配置已被并发修改，请重试")
+		return errors.New("environment configuration changed concurrently; retry the operation")
 	}
 	historyKey := [2]string{path, c.k}
 	history := r.profileHistory[historyKey]
@@ -547,7 +547,7 @@ func (r *Runtime) commitPersistent(scope string, c change, original, next defini
 		return err
 	}
 	if current.text != p.text {
-		return errors.New("环境配置已被并发修改，请重试")
+		return errors.New("environment configuration changed concurrently; retry the operation")
 	}
 	mode := os.FileMode(0600)
 	if scope == "system" {

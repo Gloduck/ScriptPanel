@@ -33,8 +33,9 @@ func TestHTTPStatusDiagnosticLevels(t *testing.T) {
 		seen := logging.Off
 		runtime.OnDiagnostic = func(level logging.Level, message string) {
 			seen = level
-			if message != fmt.Sprintf("httpRequest: HTTP %d", tc.status) {
-				t.Errorf("诊断含有状态码以外的内容：%q", message)
+			if !strings.HasPrefix(message, fmt.Sprintf("httpRequest: HTTP %d\n", tc.status)) ||
+				!strings.Contains(message, ".sendRequest") || strings.Contains(message, "private") {
+				t.Errorf("HTTP 诊断应记录状态和调用栈并隐藏请求及响应内容：%q", message)
 			}
 		}
 		client := &http.Client{Transport: statusTransport(tc.status)}
