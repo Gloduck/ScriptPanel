@@ -45,6 +45,7 @@ type callFrame struct {
 type record struct {
 	frame      *callFrame
 	id, status string
+	undo       func() error
 }
 
 func (e *execution) enabled(s Step, f *callFrame) (bool, error) {
@@ -93,6 +94,9 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 		if !ok {
 			return nil, fmt.Errorf("工具参数需要映射")
 		}
+		if !IsRollback(ctx) {
+			ctx = context.WithValue(ctx, stepRollbackKey{}, &e.started[len(e.started)-1].undo)
+		}
 		return e.tools.Call(ctx, s.Tool, m)
 	case "fields":
 		fields, err := PrepareFields(v, e.locale)
@@ -116,12 +120,11 @@ func (e *execution) execute(ctx context.Context, s Step, title string, f *callFr
 	}
 }
 
-func (e *execution) recordStepError(f *callFrame, s Step, cause error) {
+func (e *execution) recordStepError(id string, rollback bool, cause error) {
 	r := &e.result
-	id := f.prefix + s.ID
 	reason := DiagnosticTextForLocale(cause, e.uiLocale)
 	detail := fmt.Sprintf(i18n.Text(e.uiLocale, "run.stepError"), id, reason)
-	if s.RollbackFor != "" {
+	if rollback {
 		detail = fmt.Sprintf(i18n.Text(e.uiLocale, "run.rollbackError"), id, reason)
 		r.RollbackErrors = append(r.RollbackErrors, detail)
 	}
@@ -129,6 +132,14 @@ func (e *execution) recordStepError(f *callFrame, s Step, cause error) {
 }
 
 type rollbackKey struct{}
+type stepRollbackKey struct{}
+
+// OnStepRollback 在当前工具步骤登记一次补偿，工作流成功后随运行记录一起释放。
+func OnStepRollback(ctx context.Context, undo func() error) {
+	if slot, ok := ctx.Value(stepRollbackKey{}).(*func() error); ok {
+		*slot = undo
+	}
+}
 
 // RollbackContext 创建补偿操作的上下文，允许它在正向操作已取消后完成。
 func RollbackContext(ctx context.Context) context.Context {
@@ -165,9 +176,14 @@ func (e *execution) rollback(ctx context.Context) {
 			}
 			if err != nil {
 				e.ui.Progress(id, title, "failed")
-				e.recordStepError(f, s, err)
+				e.recordStepError(id, true, err)
 			} else {
 				e.ui.Progress(id, title, "success")
+			}
+		}
+		if target.undo != nil {
+			if err := target.undo(); err != nil {
+				e.recordStepError(f.prefix+target.id, true, err)
 			}
 		}
 	}
@@ -209,7 +225,7 @@ func (e *execution) runSteps(ctx context.Context, f *callFrame) error {
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 				e.result.Status = "cancelled"
 			}
-			e.recordStepError(f, s, err)
+			e.recordStepError(id, false, err)
 		}
 		e.ui.Progress(id, title, e.result.Status)
 		if enabled {

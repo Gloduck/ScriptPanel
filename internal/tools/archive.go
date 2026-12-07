@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"scriptpanel/internal/engine"
 )
 
 type archiveFormat int
@@ -752,7 +754,7 @@ func resolveTarget(nodes map[string]extractNode, root, base, target string, hops
 	return base, nil
 }
 
-func publishRegular(ctx context.Context, node extractNode, dest string, overwrite bool) error {
+func publishRegular(ctx context.Context, node extractNode, dest string, overwrite bool, journal *extractionJournal) error {
 	f, err := os.Open(node.data)
 	if err != nil {
 		return err
@@ -770,17 +772,166 @@ func publishRegular(ctx context.Context, node extractNode, dest string, overwrit
 	if err = tmp.Chmod(node.mode.Perm()); err != nil {
 		return err
 	}
-	return freezeTemp(tmp, dest, overwrite)
+	var identity fs.FileInfo
+	if journal != nil {
+		// 在发布前从文件句柄取身份，发布失败时无需登记。
+		identity, err = tmp.Stat()
+		if err != nil {
+			return err
+		}
+	}
+	if err = freezeTemp(tmp, dest, overwrite); err != nil {
+		return err
+	}
+	return journal.record(dest, identity)
 }
 
-func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[string]any) (any, error) {
-	dest, err := paramText(p, "destination")
+// 只记录本次成功创建的条目。按树保存身份，父目录被替换时跳过整棵子树。
+type extractedEntry struct {
+	path     string
+	identity fs.FileInfo
+	children []*extractedEntry
+}
+
+type extractionJournal struct {
+	root    *extractedEntry
+	entries map[string]*extractedEntry
+}
+
+func newExtractionJournal(dest string) (*extractionJournal, error) {
+	info, err := os.Lstat(dest)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Type() != os.ModeDir {
+		return nil, fmt.Errorf("目标不是普通目录 %q", dest)
+	}
+	real, err := filepath.EvalSymlinks(dest)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(real)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := dir.Stat()
+	if err == nil {
+		_, err = dir.Readdirnames(1)
+		if err == nil {
+			err = fmt.Errorf("目标目录非空 %q", dest)
+		} else if errors.Is(err, io.EOF) {
+			err = nil
+		}
+	}
+	dir.Close()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, identity) {
+		return nil, fmt.Errorf("目标目录已改变 %q", dest)
+	}
+	root := &extractedEntry{path: real, identity: identity}
+	return &extractionJournal{root, map[string]*extractedEntry{real: root}}, nil
+}
+
+func (j *extractionJournal) record(name string, info fs.FileInfo) error {
+	if j == nil {
+		return nil
+	}
+	if info == nil {
+		var err error
+		info, err = os.Lstat(name)
+		if err != nil {
+			return err
+		}
+		// Windows 的 Lstat 会延迟读取文件标识，必须在路径仍属于本次解压时取到它。
+		if !os.SameFile(info, info) {
+			return fmt.Errorf("无法确认已创建条目的身份 %q", name)
+		}
+	}
+	entry := &extractedEntry{path: name, identity: info}
+	parent := j.entries[filepath.Dir(name)]
+	parent.children = append(parent.children, entry)
+	j.entries[name] = entry
+	return nil
+}
+
+func (j *extractionJournal) check(name string) error {
+	if j == nil {
+		return nil
+	}
+	for {
+		entry := j.entries[name]
+		info, err := os.Lstat(name)
+		if err != nil {
+			return err
+		}
+		if entry == nil || !os.SameFile(info, entry.identity) {
+			return fmt.Errorf("解压期间目标条目已改变 %q", name)
+		}
+		if entry == j.root {
+			return nil
+		}
+		name = filepath.Dir(name)
+	}
+}
+
+func (entry *extractedEntry) undo(keepRoot bool) error {
+	info, err := os.Lstat(entry.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !os.SameFile(info, entry.identity) {
+		return err
+	}
+	// 归档可包含只读目录，先恢复遍历和删除子条目所需的权限。
+	mode := info.Mode().Perm()
+	widen := !keepRoot && len(entry.children) > 0 && mode&0300 != 0300
+	if widen {
+		if err := os.Chmod(entry.path, mode|0300); err != nil {
+			return err
+		}
+	}
+	var failures []error
+	for i := len(entry.children) - 1; i >= 0; i-- {
+		if err := entry.children[i].undo(false); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if !keepRoot {
+		err := os.Remove(entry.path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			// 已有外部新增的文件时保留目录，并还原其权限。
+			if !info.IsDir() || !errors.Is(err, os.ErrExist) {
+				failures = append(failures, err)
+			}
+			if widen {
+				failures = append(failures, os.Chmod(entry.path, mode))
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[string]any) (result any, err error) {
+	destKey := "destination"
+	_, empty := p["emptyDestination"]
+	if empty {
+		if _, hasDest := p["destination"]; hasDest {
+			return nil, errors.New("destination 和 emptyDestination 只能指定一个")
+		}
+		destKey = "emptyDestination"
+	}
+	dest, err := paramText(p, destKey)
 	if err != nil {
 		return nil, err
 	}
 	overwrite, err := boolParam(p, "overwrite", false)
 	if err != nil {
 		return nil, err
+	}
+	if empty && overwrite {
+		return nil, errors.New("emptyDestination 不允许 overwrite 为 true")
 	}
 	strip, err := boolParam(p, "stripRoot", false)
 	if err != nil {
@@ -799,16 +950,36 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 	if err != nil {
 		return nil, err
 	}
-	if err = os.MkdirAll(dest, 0755); err != nil {
-		return nil, err
-	}
 	abs, err := filepath.Abs(dest)
 	if err != nil {
 		return nil, err
 	}
-	root, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, err
+	var journal *extractionJournal
+	var root string
+	if empty {
+		journal, err = newExtractionJournal(abs)
+		if err != nil {
+			return nil, err
+		}
+		root = journal.root.path
+		undo := func() error { return journal.root.undo(true) }
+		defer func() {
+			if err != nil {
+				if cleanupErr := undo(); cleanupErr != nil {
+					err = errors.Join(err, cleanupErr)
+				}
+			} else {
+				engine.OnStepRollback(ctx, undo)
+			}
+		}()
+	} else {
+		if err = os.MkdirAll(dest, 0755); err != nil {
+			return nil, err
+		}
+		root, err = filepath.EvalSymlinks(abs)
+		if err != nil {
+			return nil, err
+		}
 	}
 	names := make([]string, 0, len(nodes))
 	for name := range nodes {
@@ -825,7 +996,7 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 		destination := diskPath(root, name)
 		info, err := os.Lstat(destination)
 		if err == nil {
-			if node.kind == archiveDir && !info.IsDir() || node.kind != archiveDir && (!overwrite || info.IsDir()) {
+			if empty || node.kind == archiveDir && !info.IsDir() || node.kind != archiveDir && (!overwrite || info.IsDir()) {
 				return nil, fmt.Errorf("目标已存在 %q", destination)
 			}
 		} else if !os.IsNotExist(err) {
@@ -858,14 +1029,20 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 		}
 		node := nodes[name]
 		destination := diskPath(root, name)
+		if err = journal.check(filepath.Dir(destination)); err != nil {
+			return nil, err
+		}
 		switch node.kind {
 		case archiveDir:
 			err = os.Mkdir(destination, 0755)
 			if err == nil {
+				if err = journal.record(destination, nil); err != nil {
+					return nil, err
+				}
 				if node.explicit {
 					dirs = append(dirs, name)
 				}
-			} else if os.IsExist(err) {
+			} else if !empty && os.IsExist(err) {
 				if info, e := os.Lstat(destination); e != nil || !info.IsDir() {
 					return nil, fmt.Errorf("目标不是目录 %q", destination)
 				}
@@ -873,7 +1050,7 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 				return nil, err
 			}
 		case archiveRegular:
-			if err = publishRegular(ctx, node, destination, overwrite); err != nil {
+			if err = publishRegular(ctx, node, destination, overwrite, journal); err != nil {
 				return nil, err
 			}
 		}
@@ -894,7 +1071,16 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 			return os.Symlink(filepath.FromSlash(node.target), p)
 		}
 		if !overwrite {
+			if err = journal.check(filepath.Dir(dest)); err != nil {
+				return nil, err
+			}
+			if err = journal.check(diskPath(root, target)); err != nil {
+				return nil, err
+			}
 			if err = makeLink(dest); err != nil {
+				return nil, err
+			}
+			if err = journal.record(dest, nil); err != nil {
 				return nil, err
 			}
 			continue
@@ -922,9 +1108,15 @@ func extractTo(ctx context.Context, src *os.File, format archiveFormat, p map[st
 		}
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
+		if err = journal.check(diskPath(root, dirs[i])); err != nil {
+			return nil, err
+		}
 		if err = os.Chmod(diskPath(root, dirs[i]), nodes[dirs[i]].mode.Perm()); err != nil {
 			return nil, err
 		}
+	}
+	if empty && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return map[string]any{"path": root}, nil
 }

@@ -348,6 +348,33 @@ func TestArchiveRewritesAndStripsRoot(t *testing.T) {
 	}
 }
 
+func TestExtractArchiveEmptyDestinationRollback(t *testing.T) {
+	f := setup(t)
+	f.write("source", "installed")
+	dest := filepath.Join(f.dir, "installed")
+	if err := os.Mkdir(dest, 0755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.Stat(dest)
+	if err != nil || !os.SameFile(root, root) {
+		t.Fatalf("记录安装根目录身份失败：%v", err)
+	}
+	f.run(`      - {id: pack, use: createArchive, params: {path: archive.zip, entries: [{source: source, name: bin/tool}, {source: source, name: bin/config}]}}
+      - {id: extract, use: extractArchive, params: {path: archive.zip, emptyDestination: installed}}
+      - {id: extra, use: createFile, params: {path: installed/bin/extra, content: user}}
+      - {id: replace, use: updateFile, params: {path: installed/bin/config, content: changed}}
+      - {id: fail, use: readFile, params: {path: missing}}`, false)
+	current, err := os.Stat(dest)
+	if err != nil || !os.SameFile(root, current) {
+		t.Fatalf("安装根目录被替换：%v", err)
+	}
+	f.assertFile("installed/bin/config", "changed")
+	f.assertFile("installed/bin/extra", "user")
+	if _, err := os.Lstat(filepath.Join(dest, "bin", "tool")); !os.IsNotExist(err) {
+		t.Fatalf("解压的文件未回滚：%v", err)
+	}
+}
+
 func TestLocalHTTPRedirectErrorBodyAndTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

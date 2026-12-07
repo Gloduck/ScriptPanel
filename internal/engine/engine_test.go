@@ -211,6 +211,12 @@ func (c *calls) Call(ctx context.Context, name string, params map[string]any) (a
 		return nil, err
 	}
 	c.names = append(c.names, name)
+	if name == "install" {
+		OnStepRollback(ctx, func() error {
+			c.names = append(c.names, "uninstall")
+			return nil
+		})
+	}
 	if name == "abort" {
 		return nil, context.Canceled
 	}
@@ -291,5 +297,35 @@ functions:
 	cleanup := Run(context.Background(), rule.Functions[1], "zh", silentForms{}, &calls{cleanupErr: errors.New("cleanup detail")})
 	if cleanup.Status != "failed" || cleanup.Message != "" || !strings.Contains(strings.Join(cleanup.Diagnostics, "\n"), "cleanup detail") {
 		t.Fatalf("清理失败：%+v", cleanup)
+	}
+}
+
+func TestInstalledStepRollsBackIfCleanupFails(t *testing.T) {
+	rule, err := ParseRule([]byte(`id: test
+functions:
+  - id: run
+    steps:
+      - {id: unpack, use: install}
+      - {id: setup, use: configure}
+      - {id: undoSetup, rollbackFor: setup, use: restore}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"success", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			rt := &calls{}
+			if status == "failed" {
+				rt.cleanupErr = errors.New("cleanup failed")
+			}
+			result := Run(context.Background(), rule.Functions[0], "zh", silentForms{}, rt)
+			want := []string{"install", "configure"}
+			if status != "success" {
+				want = append(want, "restore", "uninstall")
+			}
+			if result.Status != status || !reflect.DeepEqual(rt.names, want) {
+				t.Fatalf("结果 %+v，实际调用 %v", result, rt.names)
+			}
+		})
 	}
 }
