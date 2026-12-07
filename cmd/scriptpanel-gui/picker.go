@@ -487,30 +487,40 @@ func (p *pathPicker) showPlaces(anchor fyne.CanvasObject) {
 	var items []*fyne.MenuItem
 	seen := map[string]bool{}
 	add := func(name, path string, icon fyne.Resource) {
-		if path == "" || seen[path] {
+		key := path
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(path)
+		}
+		if path == "" || seen[key] {
 			return
 		}
-		info, err := os.Stat(path)
-		if err != nil || !info.IsDir() {
-			return
-		}
-		seen[path] = true
+		seen[key] = true
 		item := fyne.NewMenuItem(name, func() { p.openPath(path) })
 		item.Icon = icon
 		items = append(items, item)
 	}
+	// 列菜单时不访问磁盘内容，避免未就绪的移动盘或网络盘拖慢打开。
+	for _, path := range pickerVolumes() {
+		add(path, path, theme.StorageIcon())
+	}
+	root := filepath.VolumeName(p.location) + string(os.PathSeparator)
+	add(root, root, theme.StorageIcon())
 	d := p.d
 	home, _ := os.UserHomeDir()
 	wd, _ := os.Getwd()
 	add(d.tr("picker.home"), home, theme.HomeIcon())
 	if home != "" {
-		add(d.tr("picker.desktop"), filepath.Join(home, "Desktop"), theme.DesktopIcon())
-		add(d.tr("picker.downloads"), filepath.Join(home, "Downloads"), theme.DownloadIcon())
-		add(d.tr("picker.documents"), filepath.Join(home, "Documents"), theme.DocumentIcon())
+		addFolder := func(label, name string, icon fyne.Resource) {
+			path := filepath.Join(home, name)
+			if info, err := os.Stat(path); err == nil && info.IsDir() {
+				add(d.tr(label), path, icon)
+			}
+		}
+		addFolder("picker.desktop", "Desktop", theme.DesktopIcon())
+		addFolder("picker.downloads", "Downloads", theme.DownloadIcon())
+		addFolder("picker.documents", "Documents", theme.DocumentIcon())
 	}
 	add(d.tr("picker.working_dir"), wd, theme.FolderOpenIcon())
-	root := filepath.VolumeName(p.location) + string(os.PathSeparator)
-	add(root, root, theme.StorageIcon())
 	p.placesMenu = widget.NewPopUpMenu(fyne.NewMenu("", items...), d.window.Canvas())
 	p.placesMenu.ShowAtRelativePosition(fyne.NewPos(0, anchor.Size().Height), anchor)
 }
