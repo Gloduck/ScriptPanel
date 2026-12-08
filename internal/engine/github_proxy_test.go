@@ -2,12 +2,13 @@ package engine
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+
+	"scriptpanel/internal/testutil"
 )
 
 func mockProxyTransport(t *testing.T, handler githubTransport) {
@@ -30,7 +31,7 @@ func TestGitHubProxyRawSources(t *testing.T) {
 				if req.Method != http.MethodGet || req.URL.String() != "https://"+host+"/"+upstream || req.Header.Get("Authorization") != "" {
 					return nil, fmt.Errorf("非预期的代理请求 %s", req.URL)
 				}
-				return mockResponse(200, "id: raw\nfunctions: []", ""), nil
+				return mockResponse(200, "id: raw\nfunctions: []"), nil
 			})
 			rules, err := (GitHubAccess{Proxy: host}).LoadSource(context.Background(), source)
 			if err != nil || calls != 1 || len(rules) != 1 || rules[0].ID != "raw" || strings.Contains(rules[0].Source, host) {
@@ -40,32 +41,15 @@ func TestGitHubProxyRawSources(t *testing.T) {
 	}
 }
 
-func TestGitHubProxySnapshotPagination(t *testing.T) {
+func TestGitHubProxyArchive(t *testing.T) {
 	const host = "v6.gh-proxy.org"
-	const api = "https://api.github.com/repos/team/project"
+	calls := 0
 	mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
-		base := "https://" + host + "/" + api
-		path, ok := strings.CutPrefix(req.URL.String(), base)
-		if !ok || req.Header.Get("Authorization") != "" {
-			return nil, fmt.Errorf("来源错误 %s", req.URL)
+		calls++
+		if calls != 1 || req.URL.String() != "https://"+host+"/https://github.com/team/project/archive/feature/forms.tar.gz" || req.Header.Get("Authorization") != "" {
+			t.Fatalf("意外请求 %v", req)
 		}
-		switch path {
-		case "/commits?per_page=1&sha=feature%2Fforms":
-			return mockResponse(200, `[{"commit":{"tree":{"sha":"root"}}}]`, ""), nil
-		case "/git/trees/root?recursive=1":
-			return mockTree([]gitEntry{}, true, ""), nil
-		case "/git/trees/root":
-			return mockTree([]gitEntry{}, false, "<"+api+"/git/trees/root?page=2>; rel=\"next\""), nil
-		case "/git/trees/root?page=2":
-			return mockTree([]gitEntry{{"demo.yml", "100644", "blob", "item"}}, false, ""), nil
-		case "/git/blobs/item":
-			if req.Header.Get("Accept") == "application/vnd.github.raw+json" {
-				return nil, fmt.Errorf("代理需要 JSON blob")
-			}
-			body := base64.StdEncoding.EncodeToString([]byte("id: demo\nfunctions: []"))
-			return mockResponse(200, fmt.Sprintf(`{"encoding":"base64","content":%q}`, body), ""), nil
-		}
-		return nil, fmt.Errorf("意外的上游请求 %s", path)
+		return mockResponse(200, testutil.GitHubArchive(testutil.ArchiveFile{Name: "demo.yml", Body: "id: demo\nfunctions: []"})), nil
 	})
 	result := (GitHubAccess{Proxy: host}).LoadSources(context.Background(), []string{"https://github.com/team/project?ref=feature%2Fforms"})
 	if result.Loaded != 1 || len(result.Rules) != 1 || result.Rules[0].ID != "demo" || len(result.Issues) != 0 {
@@ -81,7 +65,7 @@ func TestGitHubProxyRejectsForeignRedirect(t *testing.T) {
 	calls := 0
 	mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
 		calls++
-		res := mockResponse(302, "", "")
+		res := mockResponse(302, "")
 		res.Header.Set("Location", "https://example.org/rule.yml")
 		return res, nil
 	})
@@ -103,30 +87,24 @@ func TestGitHubProxyPrivateAccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
-				proxied := tc.host != "" && tc.allow
+				if req.Header.Get("Authorization") == "" {
+					return mockResponse(404, ""), nil
+				}
 				base := "https://api.github.com"
-				if proxied {
+				if tc.host != "" && tc.allow {
 					base = "https://" + tc.host + "/" + base
 				}
 				path, ok := strings.CutPrefix(req.URL.String(), base)
 				if !ok || req.Header.Get("Authorization") != "Bearer fixture-private" || strings.Contains(req.URL.String(), "fixture-private") {
-					t.Fatalf("目标或身份验证错误 %s", req.URL)
+					t.Fatalf("错误请求 %s", req.URL)
 				}
 				switch path {
-				case "/repos/team/rules-repo":
-					return mockResponse(200, `{"private":true,"visibility":"private"}`, ""), nil
 				case "/user":
-					return mockResponse(200, `{"login":"team"}`, ""), nil
-				case "/repos/team/rules-repo/commits?per_page=1", "/repos/team/rules-repo/commits?per_page=1&sha=main":
-					return mockResponse(200, `[{"commit":{"tree":{"sha":"root"}}}]`, ""), nil
-				case "/repos/team/rules-repo/git/trees/root", "/repos/team/rules-repo/git/trees/root?recursive=1":
-					return mockTree([]gitEntry{{"a.yml", "100644", "blob", "rule"}}, false, ""), nil
-				case "/repos/team/rules-repo/git/blobs/rule":
-					body := "id: private\nfunctions: []"
-					if proxied {
-						body = fmt.Sprintf(`{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
-					}
-					return mockResponse(200, body, ""), nil
+					return mockResponse(200, `{"login":"team"}`), nil
+				case "/repos/team/rules-repo/tarball":
+					return mockResponse(200, testutil.GitHubArchive(testutil.ArchiveFile{Name: "a.yml", Body: "id: private\nfunctions: []"})), nil
+				case "/repos/team/rules-repo/contents/a.yml?ref=main":
+					return mockResponse(200, `{"type":"file","encoding":"base64","content":"aWQ6IHByaXZhdGUKZnVuY3Rpb25zOiBbXQ=="}`), nil
 				}
 				return nil, fmt.Errorf("意外的请求 %s", path)
 			})
@@ -148,7 +126,7 @@ func TestGitHubProxyPrivateRedirects(t *testing.T) {
 				if calls != 1 || req.URL.String() != "https://gh-proxy.org/https://api.github.com/user" || req.Header.Get("Authorization") != "Bearer fixture-private" {
 					t.Fatalf("重定向超出授权范围 %s", req.URL)
 				}
-				res := mockResponse(302, "", "")
+				res := mockResponse(302, "")
 				res.Header.Set("Location", location)
 				return res, nil
 			})
@@ -161,48 +139,45 @@ func TestGitHubProxyPrivateRedirects(t *testing.T) {
 }
 
 func TestGitHubProxyPublicWithSavedToken(t *testing.T) {
-	for _, metadata := range []string{`{"visibility":"public"}`, `{"private":false}`} {
-		t.Run(metadata, func(t *testing.T) {
-			requests := 0
-			mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
-				requests++
-				switch req.URL.String() {
-				case "https://api.github.com/repos/team/project":
-					if req.Header.Get("Authorization") != "Bearer fixture-private" {
-						t.Fatal("未使用 GitHub 凭据确认仓库可见性")
-					}
-					return mockResponse(200, metadata, ""), nil
-				case "https://gh-proxy.org/https://raw.githubusercontent.com/team/project/main/a.yml":
-					if req.Header.Get("Authorization") != "" {
-						t.Fatal("公开规则代理请求携带了令牌")
-					}
-					return mockResponse(200, "id: public\nfunctions: []", ""), nil
-				}
-				t.Fatalf("非预期请求 %s", req.URL)
-				return nil, nil
-			})
-			rules, err := (GitHubAccess{Token: "fixture-private", Proxy: "gh-proxy.org"}).LoadSource(context.Background(), "https://github.com/team/project/blob/main/a.yml")
-			if err != nil || len(rules) != 1 || rules[0].ID != "public" || requests != 2 {
-				t.Fatalf("规则 %v，请求 %d 次，错误 %v", rules, requests, err)
+	requests := 0
+	mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
+		requests++
+		switch req.URL.String() {
+		case "https://github.com/team/project":
+			if req.Method != "HEAD" || req.Header.Get("Authorization") != "" {
+				t.Fatal("仓库可见性应匿名探测")
 			}
-		})
+			return mockResponse(200, ""), nil
+		case "https://gh-proxy.org/https://raw.githubusercontent.com/team/project/main/a.yml":
+			if req.Header.Get("Authorization") != "" {
+				t.Fatal("公开规则代理请求携带了令牌")
+			}
+			return mockResponse(200, "id: public\nfunctions: []"), nil
+		}
+		t.Fatalf("非预期请求 %s", req.URL)
+		return nil, nil
+	})
+	rules, err := (GitHubAccess{Token: "fixture-private", Proxy: "gh-proxy.org"}).LoadSource(context.Background(), "https://github.com/team/project/blob/main/a.yml")
+	if err != nil || len(rules) != 1 || rules[0].ID != "public" || requests != 2 {
+		t.Fatalf("规则 %v，请求 %d 次，错误 %v", rules, requests, err)
 	}
 }
 
 func TestGitHubRateLimitReportsActualRoute(t *testing.T) {
 	const proxy = "v4.gh-proxy.org"
 	for _, tc := range []struct {
-		name, metadata, route string
+		name, route, target string
+		status              int
 	}{
-		{"private", `{"private":true}`, "direct"},
-		{"public", `{"private":false}`, "proxy " + proxy},
+		{"private", "direct", githubTarballTarget, 404},
+		{"public", "proxy " + proxy, githubWebArchiveTarget, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mockProxyTransport(t, func(req *http.Request) (*http.Response, error) {
-				if req.URL.Path == "/repos/private-owner/private-repo" {
-					return mockResponse(200, tc.metadata, ""), nil
+				if req.Method == "HEAD" {
+					return mockResponse(tc.status, ""), nil
 				}
-				res := mockResponse(403, `{"message":"secondary rate limit private-body"}`, "")
+				res := mockResponse(403, `{"message":"secondary rate limit private-body"}`)
 				res.Header.Set("X-RateLimit-Reset", "1700000000")
 				res.Header.Set("Retry-After", "Tue, 14 Nov 2023 22:15:00 GMT")
 				return res, nil
@@ -213,7 +188,7 @@ func TestGitHubRateLimitReportsActualRoute(t *testing.T) {
 				t.Fatalf("限流分类错误：%+v", result)
 			}
 			msg := DiagnosticTextForLocale(result.Issues[0], "en")
-			for _, expected := range []string{"HTTP 403", githubCommitsTarget, tc.route, "rate limit", "2023-11-14T22:13:20Z", "2023-11-14T22:15:00Z"} {
+			for _, expected := range []string{"HTTP 403", tc.target, tc.route, "rate limit", "2023-11-14T22:13:20Z", "2023-11-14T22:15:00Z"} {
 				if !strings.Contains(msg, expected) {
 					t.Fatalf("诊断缺少 %q：%s", expected, msg)
 				}

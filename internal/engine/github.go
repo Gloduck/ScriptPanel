@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -13,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"runtime"
 	"slices"
 	"strconv"
@@ -78,7 +79,7 @@ func (access GitHubAccess) LoadSource(ctx context.Context, source string) ([]Rul
 	if token != "" && !access.ProxyPrivate {
 		github.publicProxy, github.proxy = proxy, ""
 	}
-	rules, err := loadRules(ctx, github, source)
+	rules, err := github.load(source)
 	if err == nil {
 		return rules, nil
 	}
@@ -193,6 +194,9 @@ func parseRepoURL(source string) (repositorySource, error) {
 			return r, fmt.Errorf("ref and path query parameters require a repository root URL")
 		}
 	}
+	if r.ref != "" && (!fs.ValidPath(r.ref) || r.ref == "." || strings.Contains(r.ref, "\\")) {
+		return r, errors.New("invalid GitHub ref")
+	}
 	if r.subpath != "" && (!fs.ValidPath(r.subpath) || r.subpath == ".") {
 		return r, fmt.Errorf("invalid repository-relative path")
 	}
@@ -250,24 +254,15 @@ type githubFS struct {
 	proxy       string
 	publicProxy string
 	client      *http.Client
-	base        string
-	blobs       map[string]string
-	rawURL      string
-	repoURL     string
-	ref         string
-	readable    bool
+	repoPath    string
 }
 
-// 将枚举出的单个文件重新交给同一加载器。查询参数区分含斜杠的引用与文件路径。
-func (g *githubFS) fileSource(name string) string {
-	if g.rawURL != "" {
-		return g.rawURL
-	}
+func (g *githubFS) fileSource(ref, name string) string {
 	query := url.Values{"type": {"blob"}, "path": {name}}
-	if g.ref != "" {
-		query.Set("ref", g.ref)
+	if ref != "" {
+		query.Set("ref", ref)
 	}
-	return g.repoURL + "?" + query.Encode()
+	return "https://github.com/" + g.repoPath + "?" + query.Encode()
 }
 
 var errGitHubAuth = errors.New("GitHub authentication required")
@@ -277,12 +272,12 @@ func IsGitHubAuthError(err error) bool { return errors.Is(err, errGitHubAuth) }
 
 // 只记录固定的 API 路径模板，仓库、引用、文件名和查询参数可能包含私密信息。
 const (
-	githubUserTarget    = "api.github.com/user"
-	githubRepoTarget    = "api.github.com/repos/{owner}/{repo}"
-	githubCommitsTarget = githubRepoTarget + "/commits"
-	githubTreeTarget    = githubRepoTarget + "/git/trees/{sha}"
-	githubBlobTarget    = githubRepoTarget + "/git/blobs/{sha}"
-	githubRawTarget     = "raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}"
+	githubUserTarget       = "api.github.com/user"
+	githubArchiveTarget    = "codeload.github.com/{owner}/{repo}/tar.gz/{ref}"
+	githubWebArchiveTarget = "github.com/{owner}/{repo}/archive/{ref}.tar.gz"
+	githubTarballTarget    = "api.github.com/repos/{owner}/{repo}/tarball/{ref}"
+	githubContentsTarget   = "api.github.com/repos/{owner}/{repo}/contents/{path}"
+	githubRawTarget        = "raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}"
 )
 
 type githubRequestError struct {
@@ -371,7 +366,7 @@ func (g *githubFS) httpError(res *http.Response, target string) *githubRequestEr
 		}
 	case http.StatusNotFound:
 		failure.reason = "sources.github.notFound"
-		if g.token == "" && !g.readable {
+		if g.token == "" {
 			failure.cause = errGitHubAuth
 		}
 	default:
@@ -386,7 +381,7 @@ func (g *githubFS) get(endpoint, accept, target string) (response *http.Response
 	defer func() { err = TraceError(err) }()
 	upstream, err := url.Parse(endpoint)
 	if err != nil || upstream.Scheme != "https" || upstream.User != nil || hasTokenParameter(upstream.Query()) ||
-		(upstream.Host != "api.github.com" && upstream.Host != "raw.githubusercontent.com") {
+		!slices.Contains([]string{"api.github.com", "raw.githubusercontent.com", "github.com", "codeload.github.com"}, upstream.Host) {
 		return nil, errors.New("invalid GitHub request origin")
 	}
 	if g.proxy != "" {
@@ -400,14 +395,53 @@ func (g *githubFS) get(endpoint, accept, target string) (response *http.Response
 	if g.token != "" && upstream.Host == "api.github.com" {
 		req.Header.Set("Authorization", "Bearer "+g.token)
 	}
-	// net/http 默认可能将认证头转发给同域的子域名。仅跟随同一 HTTPS 来源的跳转。
+	// 私库归档 API 可能返回带临时签名的下载地址，下载跳转只允许同一仓库的 codeload。
 	client := *g.client
+	archive := target == githubTarballTarget || target == githubWebArchiveTarget || target == githubArchiveTarget
+	if archive {
+		// 大仓库可持续传输超过原有请求时限，只对连接和等待响应头计时。
+		transport := client.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		if tr, ok := transport.(*http.Transport); ok && tr.ResponseHeaderTimeout == 0 {
+			tr = tr.Clone()
+			tr.ResponseHeaderTimeout = client.Timeout
+			client.Transport = tr
+			defer tr.CloseIdleConnections()
+		}
+		client.Timeout = 0
+	}
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if len(via) >= 10 || next.URL.Scheme != "https" || containsCredential(next.URL, g.token) || !strings.EqualFold(next.URL.Host, req.URL.Host) {
+		if len(via) >= 10 || next.URL.Scheme != "https" || next.URL.User != nil {
 			return http.ErrUseLastResponse
 		}
-		// 同一代理节点还服务于其他上游，跳转必须保留原始 GitHub 来源。
-		if g.proxy != "" && !strings.HasPrefix(next.URL.EscapedPath(), "/https://"+upstream.Host+"/") {
+		destination := next.URL
+		if g.proxy != "" && destination.Host == g.proxy {
+			nested, err := url.Parse(strings.TrimPrefix(destination.RequestURI(), "/"))
+			if err != nil || nested.Scheme != "https" || nested.User != nil {
+				return http.ErrUseLastResponse
+			}
+			destination = nested
+		}
+		secretInURL := g.token != "" && (strings.Contains(destination.Path, g.token) || strings.Contains(destination.Query().Encode(), url.QueryEscape(g.token)))
+		if secretInURL {
+			return http.ErrUseLastResponse
+		}
+		if archive {
+			// GitHub 会将仓库名改为官方大小写。验证来源、两个仓库分量和归档路径后才允许签名跳转。
+			parts := strings.SplitN(strings.TrimPrefix(destination.EscapedPath(), "/"), "/", 4)
+			owner, repo, _ := strings.Cut(g.repoPath, "/")
+			if destination.Host != "codeload.github.com" || !fs.ValidPath(strings.TrimPrefix(destination.Path, "/")) || len(parts) != 4 ||
+				!strings.EqualFold(parts[0], owner) || !strings.EqualFold(parts[1], repo) ||
+				(parts[2] != "tar.gz" && parts[2] != "legacy.tar.gz") {
+				return http.ErrUseLastResponse
+			}
+			next.Header.Del("Authorization")
+			next.Header.Del("Referer")
+			return nil
+		}
+		if via[len(via)-1].URL.Host != req.URL.Host || next.URL.Host != req.URL.Host || destination.Host != upstream.Host || containsCredential(destination, g.token) {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -425,185 +459,18 @@ func (g *githubFS) get(endpoint, accept, target string) (response *http.Response
 	}
 	return res, nil
 }
-func (g *githubFS) getJSON(endpoint, target string, result any) (http.Header, error) {
-	res, err := g.get(endpoint, "application/vnd.github+json", target)
-	if err != nil {
+func escapeGitHubPath(name string) string {
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+func (g *githubFS) load(source string) ([]Rule, error) {
+	if err := g.ctx.Err(); err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
-	if err := json.NewDecoder(res.Body).Decode(result); err != nil {
-		return nil, TraceError(g.responseError(target, "sources.github.invalidResponse", err))
-	}
-	return res.Header, nil
-}
-
-// 只请求某个 ref 的最新一条提交。没有 ref 时 GitHub 使用仓库默认分支。
-// 文件枚举与下载随后均使用不可变的 Git 对象 SHA，以免混合两个提交。
-func (g *githubFS) root(ref string) (string, error) {
-	q := url.Values{"per_page": {"1"}}
-	if ref != "" {
-		q.Set("sha", ref)
-	}
-	var commits []struct {
-		Commit struct{ Tree struct{ SHA string } }
-	}
-	_, err := g.getJSON(g.base+"/commits?"+q.Encode(), githubCommitsTarget, &commits)
-	if err != nil {
-		return "", err
-	}
-	if len(commits) == 0 && ref != "" {
-		return "", &githubRequestError{target: githubCommitsTarget, proxy: g.proxy, reason: "sources.github.emptyRef"}
-	}
-	if len(commits) == 0 || commits[0].Commit.Tree.SHA == "" {
-		return "", errors.New("repository has no readable commits")
-	}
-	g.ref, g.readable = ref, true
-	return commits[0].Commit.Tree.SHA, nil
-}
-func (g *githubFS) resolve(r repositorySource) (tree, subpath string, err error) {
-	if len(r.refAndPath) == 0 {
-		tree, err = g.root(r.ref)
-		return tree, r.subpath, err
-	}
-	parts := r.refAndPath
-	prefix := ""
-	if len(parts) > 2 && parts[0] == "refs" && (parts[1] == "heads" || parts[1] == "tags") {
-		prefix = "refs/" + parts[1] + "/"
-		parts = parts[2:]
-	}
-	end := len(parts)
-	if r.kind == "blob" {
-		end--
-	}
-	var last error
-	for i := 1; i <= end; i++ {
-		ref := prefix + strings.Join(parts[:i], "/")
-		tree, err := g.root(ref)
-		if err == nil {
-			return tree, strings.Join(parts[i:], "/"), nil
-		}
-		var status *githubRequestError
-		if !errors.As(err, &status) || (status.code != 404 && status.code != 422 && status.reason != "sources.github.emptyRef") {
-			return "", "", err
-		}
-		last = err
-	}
-	if last != nil {
-		return "", "", fmt.Errorf("could not resolve the ref in the URL: %w", last)
-	}
-	return "", "", fmt.Errorf("GitHub file URL is missing its path")
-}
-
-type gitEntry struct{ Path, Mode, Type, SHA string }
-
-func (e gitEntry) regular() bool {
-	return e.Type == "blob" && (e.Mode == "100644" || e.Mode == "100755")
-}
-func (g *githubFS) tree(sha string, recursive bool) ([]gitEntry, bool, error) {
-	endpoint := g.base + "/git/trees/" + url.PathEscape(sha)
-	if recursive {
-		endpoint += "?recursive=1"
-	}
-	var all []gitEntry
-	truncated := false
-	visited := map[string]bool{}
-	for endpoint != "" {
-		if visited[endpoint] {
-			return nil, false, fmt.Errorf("GitHub pagination loop detected")
-		}
-		visited[endpoint] = true
-		var page struct {
-			Tree      []gitEntry
-			Truncated bool
-		}
-		h, err := g.getJSON(endpoint, githubTreeTarget, &page)
-		if err != nil {
-			return nil, false, err
-		}
-		if page.Tree == nil {
-			return nil, false, fmt.Errorf("GitHub response is missing Git tree entries")
-		}
-		all = append(all, page.Tree...)
-		truncated = truncated || page.Truncated
-		endpoint, err = nextTreePage(endpoint, h)
-		if err != nil {
-			return nil, false, err
-		}
-		if endpoint != "" && g.token != "" {
-			next, _ := url.Parse(endpoint)
-			// 仓库路径由本地构造且分页不允许更改；其余参数来自响应，不应回传凭据。
-			decoded, _ := url.QueryUnescape(next.RawQuery)
-			if strings.Contains(decoded, g.token) {
-				return nil, false, errors.New("GitHub pagination links cannot contain credentials")
-			}
-		}
-	}
-	return all, truncated, nil
-}
-func nextTreePage(current string, h http.Header) (string, error) {
-	base, err := url.Parse(current)
-	if err != nil {
-		return "", err
-	}
-	for _, line := range h.Values("Link") {
-		for _, part := range strings.Split(line, ",") {
-			target, params, ok := strings.Cut(strings.TrimSpace(part), ">")
-			if !ok || !strings.HasPrefix(target, "<") {
-				continue
-			}
-			for _, attribute := range strings.Split(params, ";") {
-				k, v, ok := strings.Cut(strings.TrimSpace(attribute), "=")
-				if !ok || !strings.EqualFold(k, "rel") || !slices.Contains(strings.Fields(strings.Trim(v, "\"")), "next") {
-					continue
-				}
-				next, err := base.Parse(target[1:])
-				if err != nil {
-					return "", err
-				}
-				if next.Scheme != base.Scheme || next.Host != base.Host || next.User != nil || next.Path != base.Path {
-					return "", fmt.Errorf("GitHub pagination link points to another resource")
-				}
-				return next.String(), nil
-			}
-		}
-	}
-	return "", nil
-}
-func (g *githubFS) children(sha string) ([]gitEntry, error) {
-	items, truncated, err := g.tree(sha, false)
-	if err == nil && truncated {
-		err = fmt.Errorf("GitHub returned an incomplete listing for directory %s", sha)
-	}
-	return items, err
-}
-func (g *githubFS) collect(sha, prefix string) error {
-	entries, truncated, err := g.tree(sha, true)
-	if err != nil {
-		return err
-	}
-	if truncated {
-		// GitHub 截断递归响应时丢弃不完整列表，由完整的各层目录重新枚举。
-		entries, err = g.children(sha)
-		if err != nil {
-			return err
-		}
-	}
-	for _, e := range entries {
-		name := path.Join(prefix, e.Path)
-		if truncated && e.Type == "tree" {
-			if err := g.collect(e.SHA, name); err != nil {
-				return err
-			}
-		} else if e.regular() {
-			ext := strings.ToLower(path.Ext(name))
-			if ext == ".yaml" || ext == ".yml" {
-				g.blobs[name] = e.SHA
-			}
-		}
-	}
-	return nil
-}
-func (g *githubFS) RuleFiles(source string) ([]string, error) {
 	r, err := parseRepoURL(source)
 	if err != nil {
 		return nil, err
@@ -612,98 +479,112 @@ func (g *githubFS) RuleFiles(source string) ([]string, error) {
 		if g.token == "" {
 			return nil, fmt.Errorf("%w: provide a GitHub token to look up the owner, or specify owner/repo", errGitHubAuth)
 		}
-		var user struct{ Login string }
-		if _, err := g.getJSON("https://api.github.com/user", githubUserTarget, &user); err != nil {
-			return nil, fmt.Errorf("could not retrieve the current GitHub user: %w", err)
+		res, err := g.get("https://api.github.com/user", "application/vnd.github+json", githubUserTarget)
+		if err != nil {
+			return nil, err
 		}
-		if !validRepoComponent(user.Login) {
-			return nil, errors.New("GitHub did not return a valid username")
+		var user struct{ Login string }
+		err = json.NewDecoder(res.Body).Decode(&user)
+		res.Body.Close()
+		if err != nil || !validRepoComponent(user.Login) {
+			return nil, TraceError(g.responseError(githubUserTarget, "sources.github.invalidResponse", err))
 		}
 		r.owner = user.Login
 	}
-	g.rawURL, g.ref, g.readable = "", "", false
-	repoPath := url.PathEscape(r.owner) + "/" + url.PathEscape(r.repo)
-	g.repoURL = "https://github.com/" + repoPath
-	g.base = "https://api.github.com/repos/" + repoPath
+	g.repoPath = url.PathEscape(r.owner) + "/" + url.PathEscape(r.repo)
+	public := *g
+	public.token = ""
 	if g.publicProxy != "" {
-		var repo struct {
-			Private    *bool
-			Visibility string
-		}
-		_, err := g.getJSON(g.base, githubRepoTarget, &repo)
-		// 仅明确公开的仓库可交给匿名代理。组织内部仓库及无法确认时继续直连。
-		if err == nil && (repo.Private == nil || !*repo.Private) &&
-			(repo.Visibility == "public" || repo.Visibility == "" && repo.Private != nil) {
-			g.proxy, g.token = g.publicProxy, ""
-		}
-	}
-	if g.token == "" {
-		g.rawURL = r.rawURL
-	}
-	if g.rawURL != "" {
-		return []string{g.rawURL}, nil
-	}
-	sha, subpath, err := g.resolve(r)
-	if err != nil {
-		return nil, err
-	}
-	target := gitEntry{Type: "tree", SHA: sha}
-	if subpath != "" {
-		for _, part := range strings.Split(subpath, "/") {
-			if target.Type != "tree" {
-				return nil, fmt.Errorf("GitHub path is not a directory: %s", subpath)
-			}
-			children, err := g.children(target.SHA)
-			if err != nil {
-				return nil, err
-			}
-			i := slices.IndexFunc(children, func(e gitEntry) bool { return e.Path == part })
-			if i < 0 {
-				return nil, fmt.Errorf("GitHub path not found: %s", subpath)
-			}
-			target = children[i]
-		}
-	}
-	g.blobs = map[string]string{}
-	switch {
-	case target.Type == "tree" && r.kind != "blob":
-		if err := g.collect(target.SHA, subpath); err != nil {
+		// 未授权私库代理时只向 GitHub 自身查询可见性，不能将待确认的仓库名交给代理。
+		req, err := http.NewRequestWithContext(g.ctx, http.MethodHead, "https://github.com/"+g.repoPath, nil)
+		if err != nil {
 			return nil, err
 		}
-	case target.regular() && r.kind != "tree":
-		g.blobs[subpath] = target.SHA
-	default:
-		return nil, fmt.Errorf("GitHub URL type does not match the target: %s", subpath)
+		client := *g.client
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		res, err := client.Do(req)
+		if err == nil {
+			res.Body.Close()
+		}
+		if g.ctx.Err() != nil {
+			return nil, g.ctx.Err()
+		}
+		if err != nil || res.StatusCode != http.StatusOK {
+			return g.loadRef(r)
+		}
+		public.proxy = g.publicProxy
 	}
-	files := make([]string, 0, len(g.blobs))
-	for name := range g.blobs {
-		files = append(files, name)
+	rules, err := public.loadRef(r)
+	if err != nil && g.token != "" && IsGitHubAuthError(err) {
+		return g.loadRef(r)
 	}
-	slices.Sort(files)
-	return files, nil
+	return rules, err
 }
-func (g *githubFS) ReadFile(name string) ([]byte, error) {
-	endpoint, accept, target := g.rawURL, "*/*", githubRawTarget
-	if endpoint == "" {
-		sha, ok := g.blobs[name]
-		if !ok {
-			return nil, fmt.Errorf("GitHub file was not listed: %s", name)
-		}
-		endpoint, target = g.base+"/git/blobs/"+url.PathEscape(sha), githubBlobTarget
-		if g.proxy != "" {
-			// 部分代理会忽略 raw Accept，显式读取 Git Blob 的 JSON 表示。
-			var blob struct{ Encoding, Content string }
-			if _, err := g.getJSON(endpoint, target, &blob); err != nil {
-				return nil, err
+
+func (g *githubFS) loadRef(r repositorySource) ([]Rule, error) {
+	single := r.kind == "blob" || r.kind == "" && yamlName(r.subpath)
+	if single && g.token == "" {
+		endpoint := r.rawURL
+		if endpoint == "" {
+			ref := r.ref
+			if ref == "" {
+				ref = "HEAD"
 			}
-			if blob.Encoding != "base64" {
-				return nil, errors.New("invalid GitHub file encoding")
-			}
-			return base64.StdEncoding.DecodeString(blob.Content)
+			endpoint = "https://raw.githubusercontent.com/" + g.repoPath + "/" + escapeGitHubPath(ref) + "/" + escapeGitHubPath(r.subpath)
 		}
+		source := r.rawURL
+		if source == "" {
+			source = g.fileSource(r.ref, r.subpath)
+		}
+		return g.singleFile(endpoint, githubRawTarget, source)
+	}
+	load := g.archive
+	if single {
+		load = g.contents
+	}
+	if len(r.refAndPath) == 0 {
+		return load(r.ref, r.subpath)
+	}
+	// tree/blob 页面以斜杠连接 ref 和路径。仅在引用不存在时尝试更长的 ref。
+	parts := r.refAndPath
+	prefix := ""
+	if len(parts) > 2 && parts[0] == "refs" && (parts[1] == "heads" || parts[1] == "tags") {
+		prefix, parts = "refs/"+parts[1]+"/", parts[2:]
+	}
+	end := len(parts)
+	if single {
+		end--
+	}
+	if end == 0 {
+		return nil, errors.New("GitHub file URL is missing its ref or file path")
+	}
+	var last error
+	for i := 1; i <= end; i++ {
+		rules, err := load(prefix+strings.Join(parts[:i], "/"), strings.Join(parts[i:], "/"))
+		if err == nil {
+			return rules, nil
+		}
+		var failure *githubRequestError
+		if !errors.As(err, &failure) || failure.code != 404 && failure.code != 422 {
+			return nil, err
+		}
+		last = err
+	}
+	return nil, last
+}
+
+func (g *githubFS) contents(ref, name string) ([]Rule, error) {
+	endpoint := "https://api.github.com/repos/" + g.repoPath + "/contents/" + escapeGitHubPath(name)
+	if ref != "" {
+		endpoint += "?" + url.Values{"ref": {ref}}.Encode()
+	}
+	return g.singleFile(endpoint, githubContentsTarget, g.fileSource(ref, name))
+}
+
+func (g *githubFS) singleFile(endpoint, target, source string) ([]Rule, error) {
+	accept := "*/*"
+	if target == githubContentsTarget {
 		accept = "application/vnd.github.raw+json"
-	} else if name != endpoint {
-		return nil, fmt.Errorf("GitHub file was not listed: %s", name)
 	}
 	res, err := g.get(endpoint, accept, target)
 	if err != nil {
@@ -714,5 +595,127 @@ func (g *githubFS) ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, TraceError(g.responseError(target, "sources.github.readResponse", err))
 	}
-	return data, nil
+	if target == githubContentsTarget && g.proxy != "" {
+		// 有些代理忽略 raw Accept，返回 Contents API 的 JSON 文件对象。
+		var file struct{ Type, Encoding, Content string }
+		if json.Unmarshal(data, &file) == nil && file.Type == "file" && file.Encoding == "base64" {
+			data, err = base64.StdEncoding.DecodeString(file.Content)
+			if err != nil {
+				return nil, TraceError(g.responseError(target, "sources.github.invalidResponse", err))
+			}
+		}
+	}
+	rule, err := ParseRule(data)
+	if err != nil {
+		return nil, TraceError(g.responseError(target, "sources.github.invalidRule", err))
+	}
+	if err := g.ctx.Err(); err != nil {
+		return nil, err
+	}
+	rule.Source = source
+	return []Rule{rule}, nil
+}
+
+func (g *githubFS) archive(ref, subpath string) ([]Rule, error) {
+	archiveRef := escapeGitHubPath(ref)
+	if archiveRef == "" {
+		archiveRef = "HEAD"
+	}
+	endpoint, target := "https://codeload.github.com/"+g.repoPath+"/tar.gz/"+archiveRef, githubArchiveTarget
+	switch {
+	case g.token != "":
+		endpoint, target = "https://api.github.com/repos/"+g.repoPath+"/tarball", githubTarballTarget
+		if ref != "" {
+			endpoint += "/" + url.PathEscape(ref)
+		}
+	case g.proxy != "":
+		endpoint, target = "https://github.com/"+g.repoPath+"/archive/"+archiveRef+".tar.gz", githubWebArchiveTarget
+	}
+	res, err := g.get(endpoint, "*/*", target)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	zipped, err := gzip.NewReader(res.Body)
+	if err != nil {
+		return nil, TraceError(g.responseError(target, "sources.github.invalidArchive", err))
+	}
+	defer zipped.Close()
+	reader := tar.NewReader(zipped)
+	root := ""
+	found := subpath == ""
+	byName := make(map[string]Rule)
+	for {
+		if err := g.ctx.Err(); err != nil {
+			return nil, err
+		}
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, TraceError(g.responseError(target, "sources.github.invalidArchive", err))
+		}
+		// git archive 将提交信息写入全局 PAX 头；它不属于仓库目录树。
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		name := strings.TrimSuffix(header.Name, "/")
+		dir, relative, _ := strings.Cut(name, "/")
+		if root == "" {
+			root = dir
+		}
+		if !fs.ValidPath(name) || name == "." || dir != root || relative == "" && header.Typeflag != tar.TypeDir {
+			return nil, TraceError(g.responseError(target, "sources.github.invalidArchive", nil))
+		}
+		if subpath != "" && relative != subpath && !strings.HasPrefix(relative, subpath+"/") {
+			continue
+		}
+		if relative == subpath && header.Typeflag != tar.TypeDir && subpath != "" {
+			return nil, TraceError(g.responseError(target, "sources.github.notDirectory", nil))
+		}
+		found = true
+		if header.Typeflag != tar.TypeReg || !yamlName(relative) {
+			continue
+		}
+		if _, exists := byName[relative]; exists {
+			return nil, TraceError(g.responseError(target, "sources.github.invalidArchive", nil))
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, TraceError(g.responseError(target, "sources.github.invalidArchive", err))
+		}
+		rule, err := ParseRule(data)
+		if err != nil {
+			return nil, TraceError(g.responseError(target, "sources.github.invalidRule", err))
+		}
+		rule.Source = g.fileSource(ref, relative)
+		byName[relative] = rule
+	}
+	// tar 结束块位于 gzip 校验和之前，继续读取可发现传输截断和 CRC 错误。
+	if _, err := io.Copy(io.Discard, zipped); err != nil || root == "" {
+		return nil, TraceError(g.responseError(target, "sources.github.invalidArchive", err))
+	}
+	if !found {
+		return nil, TraceError(g.responseError(target, "sources.github.pathMissing", nil))
+	}
+	names := make([]string, 0, len(byName))
+	for name := range byName {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	ids := make(map[string]bool, len(names))
+	rules := make([]Rule, 0, len(names))
+	for _, name := range names {
+		rule := byName[name]
+		if ids[rule.ID] {
+			return nil, TraceError(g.responseError(target, "sources.github.duplicateID", nil))
+		}
+		ids[rule.ID] = true
+		rules = append(rules, rule)
+	}
+	if err := g.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return rules, nil
 }

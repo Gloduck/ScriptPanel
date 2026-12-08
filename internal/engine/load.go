@@ -104,9 +104,6 @@ func loadRules(ctx context.Context, sourceFS FileSystem, source string) ([]Rule,
 			return nil, fmt.Errorf("%s: duplicate tool ID %s", path, rule.ID)
 		}
 		rule.Source = path
-		if github, ok := sourceFS.(*githubFS); ok {
-			rule.Source = github.fileSource(path)
-		}
 		ids[rule.ID] = true
 		result = append(result, rule)
 	}

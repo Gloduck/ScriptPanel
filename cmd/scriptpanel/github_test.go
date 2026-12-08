@@ -1,17 +1,18 @@
 package main
 
 import (
-	"encoding/base64"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"scriptpanel/internal/testutil"
 )
 
 // 只在测试子进程中替换传输层，让配置位置、参数解析和规则加载走 CLI 的实际入口。
@@ -22,14 +23,15 @@ func (privateRepoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		body := "id: first\ntitle: {zh: 私有规则}\nfunctions: [{id: inspect, title: 查看, steps: []}]"
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 	}
+	if r.Header.Get("Authorization") == "" {
+		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+	}
 	host := "api.github.com"
-	path := r.URL.RequestURI()
+
 	usePrivateProxy := os.Getenv("SCRIPTPANEL_TEST_EXPECT_PRIVATE_PROXY") == "1"
 	if usePrivateProxy {
 		host = "cdn.gh-proxy.org"
-		var ok bool
-		path, ok = strings.CutPrefix(path, "/https://api.github.com")
-		if !ok {
+		if !strings.HasPrefix(r.URL.Path, "/https://api.github.com/") {
 			return nil, fmt.Errorf("代理中的 GitHub API 地址有误")
 		}
 	}
@@ -39,34 +41,26 @@ func (privateRepoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Header.Get("Authorization") != "Bearer test-private-access" {
 		return nil, fmt.Errorf("私库请求缺少指定的测试令牌")
 	}
-	if ref := os.Getenv("SCRIPTPANEL_TEST_EXPECT_REF"); ref != "" && strings.HasPrefix(path, "/repos/example-owner/test-private-rules/commits?") {
-		if path != "/repos/example-owner/test-private-rules/commits?per_page=1&sha="+url.QueryEscape(ref) {
-			return nil, fmt.Errorf("提交查询未使用指定分支或标签")
-		}
-		path = "/repos/example-owner/test-private-rules/commits?per_page=1"
+	const repo = "/repos/example-owner/test-private-rules"
+	ref := os.Getenv("SCRIPTPANEL_TEST_EXPECT_REF")
+	archive := repo + "/tarball"
+	if ref != "" {
+		archive += "/" + ref
+	}
+	rule := func(id string) string {
+		return "id: " + id + "\ntitle: {zh: 私有规则, en: Private rule}\nfunctions: [{id: inspect,title: 查看,steps: []}]"
 	}
 	var body string
-	switch path {
-	case "/repos/example-owner/test-private-rules":
-		body = `{"private":true,"visibility":"private"}`
+	switch strings.TrimPrefix(r.URL.Path, "/https://api.github.com") {
 	case "/user":
 		body = `{"login":"example-owner"}`
-	case "/repos/example-owner/test-private-rules/commits?per_page=1",
-		"/repos/example-owner/test-private-rules/commits?per_page=1&sha=main":
-		body = `[{"commit":{"tree":{"sha":"root"}}}]`
-	case "/repos/example-owner/test-private-rules/git/trees/root",
-		"/repos/example-owner/test-private-rules/git/trees/root?recursive=1":
-		body = `{"tree":[{"type":"blob","mode":"100644","path":"first.yaml","sha":"first"},{"type":"blob","mode":"100644","path":"second.yml","sha":"second"}]}`
-	case "/repos/example-owner/test-private-rules/git/blobs/first",
-		"/repos/example-owner/test-private-rules/git/blobs/second":
-		if !usePrivateProxy && r.Header.Get("Accept") != "application/vnd.github.raw+json" {
-			return nil, fmt.Errorf("未请求原始规则正文")
+	case archive:
+		body = testutil.GitHubArchive(testutil.ArchiveFile{Name: "first.yaml", Body: rule("first")}, testutil.ArchiveFile{Name: "second.yml", Body: rule("second")})
+	case repo + "/contents/first.yaml":
+		if r.URL.Query().Get("ref") != "main" || r.Header.Get("Accept") != "application/vnd.github.raw+json" {
+			return nil, fmt.Errorf("错误的单文件请求")
 		}
-		id := filepath.Base(r.URL.Path)
-		body = "id: " + id + "\ntitle: {zh: 私有规则, en: Private rule}\nfunctions: [{id: inspect, title: 查看, steps: []}]"
-		if usePrivateProxy {
-			body = fmt.Sprintf(`{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
-		}
+		body = rule("first")
 	default:
 		return nil, fmt.Errorf("意外的 API 路径 %s", r.URL.Path)
 	}

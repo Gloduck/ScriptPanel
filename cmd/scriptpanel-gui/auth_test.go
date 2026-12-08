@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -94,15 +93,14 @@ func TestPrivateRuleRetriesOnceAndOnlySavesOnSuccess(t *testing.T) {
 			old := http.DefaultTransport
 			defer func() { http.DefaultTransport = old }()
 			http.DefaultTransport = tokenRetryTransport(func(req *http.Request) (*http.Response, error) {
-				expectedHost := "api.github.com"
-				if tc.proxy != "" && (tc.private || req.Header.Get("Authorization") == "") {
-					expectedHost = tc.proxy
-					if !strings.HasPrefix(req.URL.Path, "/https://api.github.com/repos/team/project/") {
-						return nil, fmt.Errorf("代理未保留 API 路径")
+				if req.Header.Get("Authorization") != "" {
+					expect := "api.github.com"
+					if tc.private {
+						expect = tc.proxy
 					}
-				}
-				if req.URL.Host != expectedHost {
-					return nil, fmt.Errorf("unexpected fixture host: %s", req.URL.Host)
+					if req.URL.Host != expect {
+						return nil, fmt.Errorf("错误的凭据接收方 %s", req.URL.Host)
+					}
 				}
 				code := 200
 				body := ""
@@ -115,17 +113,8 @@ func TestPrivateRuleRetriesOnceAndOnlySavesOnSuccess(t *testing.T) {
 						break
 					}
 					switch strings.TrimPrefix(req.URL.Path, "/https://api.github.com") {
-					case "/repos/team/project":
-						body = `{"private":true,"visibility":"private"}`
-					case "/repos/team/project/commits":
-						body = `[{"commit":{"tree":{"sha":"root"}}}]`
-					case "/repos/team/project/git/trees/root":
-						body = `{"tree":[{"path":"private.yaml","mode":"100644","type":"blob","sha":"item"}]}`
-					case "/repos/team/project/git/blobs/item":
+					case "/repos/team/project/contents/private.yaml":
 						body = "id: private\nfunctions: []"
-						if tc.private {
-							body = fmt.Sprintf(`{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
-						}
 					default:
 						return nil, fmt.Errorf("unexpected fixture request: %s", req.URL.Path)
 					}
