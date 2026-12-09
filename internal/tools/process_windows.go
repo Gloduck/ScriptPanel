@@ -98,6 +98,10 @@ func startInJob(cmd *exec.Cmd, job windows.Handle) error {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
+	// 面板没有控制台时，避免为已重定向输出的命令新开空窗口。
+	if cp, _ := windows.GetConsoleCP(); cp == 0 {
+		cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
