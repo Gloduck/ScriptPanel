@@ -342,11 +342,11 @@ func (f Field) validate(v any, uiLocale string) (any, error) {
 	case "number":
 		_, valid = number(v)
 	case "select":
-		valid = f.hasChoice(v)
+		valid = f.ChoiceIndex(v) >= 0
 	case "multiSelect":
 		valid = isList
 		for _, item := range a {
-			if !f.hasChoice(item) {
+			if f.ChoiceIndex(item) < 0 {
 				valid = false
 				break
 			}
@@ -378,13 +378,21 @@ func (f Field) validate(v any, uiLocale string) (any, error) {
 	}
 	return v, nil
 }
-func (f Field) hasChoice(v any) bool {
-	for _, option := range f.Options {
+
+// ChoiceValues 返回多选字段当前选中的原始值，兼容工具返回的具体切片类型。
+func (f Field) ChoiceValues() []any {
+	values, _ := asList(f.Value)
+	return values
+}
+
+// ChoiceIndex 在引擎内比较原始值，避免选项经由浏览器时丢失整数精度。
+func (f Field) ChoiceIndex(v any) int {
+	for i, option := range f.Options {
 		if equal(v, option.Value) {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 func (f Field) file(v any, uiLocale string) (string, error) {
 	s, ok := v.(string)

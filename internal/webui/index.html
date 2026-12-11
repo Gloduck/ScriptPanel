@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="{{.}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ScriptPanel Web</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body data-network='{{text . "web.network"}}'>
+    <header>
+      <div class="brand">
+        <img
+          alt=""
+          src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMTI4IDEyOCI+CiAgPHRpdGxlPlNjcmlwdFBhbmVsPC90aXRsZT4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0idGFiIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSIgZ3JhZGllbnRVbml0cz0ib2JqZWN0Qm91bmRpbmdCb3giPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiM3MUYwQ0MiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMjVBNzlFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJwYW5lbCIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiIGdyYWRpZW50VW5pdHM9Im9iamVjdEJvdW5kaW5nQm94Ij4KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMjM0OTVBIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzExMjgzNyIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHBhdGggZmlsbD0idXJsKCN0YWIpIiBzdHJva2U9IiMxNjM5NDYiIHN0cm9rZS13aWR0aD0iMyIKICAgICAgICBkPSJNMjMgOWgyOGM1IDAgNyAxIDEwIDVsNSA2aDMxYzkgMCAxNSA2IDE1IDE1djU0YzAgOS02IDE1LTE1IDE1SDIzYy05IDAtMTUtNi0xNS0xNVYyNGMwLTkgNi0xNSAxNS0xNVoiLz4KICA8cmVjdCB4PSIxNyIgeT0iMzAiIHdpZHRoPSIxMDUiIGhlaWdodD0iODkiIHJ4PSIxNyIgZmlsbD0iIzEwMjkzNyIvPgogIDxyZWN0IHg9IjE4LjUiIHk9IjI5LjUiIHdpZHRoPSIxMDIiIGhlaWdodD0iODUiIHJ4PSIxNS41IgogICAgICAgIGZpbGw9InVybCgjcGFuZWwpIiBzdHJva2U9IiMzNTVDNjgiIHN0cm9rZS13aWR0aD0iMyIvPgogIDxwYXRoIGQ9Im00NCA1NCAxOCAxNy0xOCAxNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRjRGOUVFIgogICAgICAgIHN0cm9rZS13aWR0aD0iMTEiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxyZWN0IHg9IjY5IiB5PSI4MyIgd2lkdGg9IjI3IiBoZWlnaHQ9IjEwIiByeD0iNCIgZmlsbD0iI0ZGQkE3MCIvPgo8L3N2Zz4K"
+        /><span>ScriptPanel</span><small>Web</small>
+      </div>
+      <div class="toolbar">
+        <small id="privilege" hidden></small>
+        <button id="settings" class="secondary" hidden data-text="settings">{{text . "settings.title"}}</button
+        ><button id="logout" class="secondary" hidden data-text="logout">{{text . "web.logout"}}</button>
+      </div>
+    </header>
+    <main>
+      <section class="login" id="login" aria-labelledby="loginTitle">
+        <div class="auth">
+          <h1 id="loginTitle" data-text="loginTitle">{{text . "web.loginTitle"}}</h1>
+          <p class="sub" data-text="loginHint">{{text . "web.loginHint"}}</p>
+          <form id="authForm" method="post" action="/api/login">
+            <label for="account" data-text="account">{{text . "web.account"}}</label>
+            <input name="username" id="account" required autocomplete="username" spellcheck="false" />
+            <label for="pass" data-text="password">{{text . "web.password"}}</label>
+            <div class="password">
+              <input name="password" id="pass" type="password" required autocomplete="current-password" /><button
+                type="button"
+                id="show"
+                aria-controls="pass"
+                aria-pressed="false"
+                data-text="show"
+                data-show='{{text . "web.show"}}'
+                data-hide='{{text . "web.hide"}}'
+              >{{text . "web.show"}}</button>
+            </div>
+            <p id="authError" class="error" role="alert" hidden></p>
+            <button class="primary" type="submit">
+              <span data-text="login">{{text . "web.login"}}</span><span aria-hidden="true">→</span>
+            </button>
+          </form>
+        </div>
+        <figure class="illustration">
+          <canvas id="engineArt" aria-hidden="true"></canvas>
+          <figcaption class="figure-label">
+            <span data-text="engine">{{text . "web.engine"}}</span><code>ScriptPanel Engine</code>
+          </figcaption>
+        </figure>
+      </section>
+      <section class="panel" id="workspace" hidden aria-label="ScriptPanel">
+        <aside>
+          <h2 data-text="sources">{{text . "web.sources"}}</h2>
+          <nav id="sources"></nav>
+          <div id="ruleList" hidden></div>
+        </aside>
+        <div class="panel-body">
+          <div id="content"></div>
+          <p id="notice" class="error" role="alert" hidden></p>
+        </div>
+      </section>
+    </main>
+    <dialog id="picker" aria-labelledby="pickerTitle">
+      <header>
+        <h2 id="pickerTitle"></h2>
+        <button id="closePicker" class="quiet" data-text="cancel">{{text . "common.cancel"}}</button>
+      </header>
+      <form id="browseLocation" class="path-line">
+        <button type="button" id="up" class="secondary">↑</button>
+        <input id="location" spellcheck="false" required />
+        <button class="secondary" data-text="go">{{text . "web.go"}}</button>
+      </form>
+      <div id="roots" class="roots"></div>
+      <div id="fileList" class="file-list"></div>
+      <p id="fileError" class="error" role="alert" hidden></p>
+      <div class="picker-actions">
+        <span id="selectionCount"></span><button id="choosePath" class="primary"></button>
+      </div>
+    </dialog>
+    <footer><code>ScriptPanel Web</code></footer>
+  </body>
+</html>

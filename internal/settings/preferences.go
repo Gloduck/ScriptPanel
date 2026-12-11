@@ -49,20 +49,40 @@ func (p *Preferences) normalize() error {
 	return nil
 }
 
-// SavePreferences 把编辑过的设置写到软件旁，保留当前配置中的其他字段。
+// SavePreferences 更新显式选中的配置或软件旁的配置，保留未编辑的字段。
 func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
+	return cfg.savePreferences(func(current Preferences) (Preferences, Preferences) {
+		return cfg.Preferences, edited
+	})
+}
+
+// UpdatePreferences 仅修改请求提供的字段，以最新持久化偏好为基础，避免将启动参数写回磁盘。
+func (cfg Config) UpdatePreferences(update func(*Preferences)) (Config, error) {
+	return cfg.savePreferences(func(current Preferences) (Preferences, Preferences) {
+		edited := current
+		update(&edited)
+		return current, edited
+	})
+}
+
+func (cfg Config) savePreferences(edit func(Preferences) (Preferences, Preferences)) (Config, error) {
 	if cfg.sidecar == "" {
 		return Config{}, fmt.Errorf("missing configuration path beside the application")
 	}
-	if err := edited.normalize(); err != nil {
-		return Config{}, err
+	read := selectConfig
+	if cfg.explicit {
+		read = readConfigFile
 	}
-	file, err := selectConfig(cfg.sidecar)
+	file, err := read(cfg.sidecar)
 	if err != nil {
 		return Config{}, err
 	}
 	current, err := file.effective(cfg.sidecar)
 	if err != nil {
+		return Config{}, err
+	}
+	base, edited := edit(current.Preferences)
+	if err := edited.normalize(); err != nil {
 		return Config{}, err
 	}
 	fields := map[string]json.RawMessage{}
@@ -84,25 +104,25 @@ func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
 		remove(key)
 		fields[key], _ = json.Marshal(value)
 	}
-	if edited.LogLevel != cfg.LogLevel {
+	if edited.LogLevel != base.LogLevel {
 		set("logLevel", edited.LogLevel)
 	}
-	if edited.UILanguage != cfg.UILanguage {
+	if edited.UILanguage != base.UILanguage {
 		set("uiLanguage", edited.UILanguage)
 	}
-	if edited.GitHubRepository != cfg.GitHubRepository {
+	if edited.GitHubRepository != base.GitHubRepository {
 		set("githubRepository", edited.GitHubRepository)
 	}
-	if edited.GitHubToken != cfg.GitHubToken {
+	if edited.GitHubToken != base.GitHubToken {
 		set("githubToken", edited.GitHubToken)
 	}
-	if edited.GitHubProxy != cfg.GitHubProxy {
+	if edited.GitHubProxy != base.GitHubProxy {
 		set("githubProxy", edited.GitHubProxy)
 	}
-	if edited.GitHubProxyPrivate != cfg.GitHubProxyPrivate {
+	if edited.GitHubProxyPrivate != base.GitHubProxyPrivate {
 		set("githubProxyPrivate", edited.GitHubProxyPrivate)
 	}
-	if edited.RuleDirectory != cfg.RuleDirectory {
+	if edited.RuleDirectory != base.RuleDirectory {
 		set("ruleDirectory", edited.RuleDirectory)
 	} else if dir := file.values.RuleDirectory; file.path != cfg.sidecar && dir != "" && !filepath.IsAbs(dir) {
 		// 用户配置转存到软件旁时，相对路径仍指向原来的目录。
@@ -127,6 +147,7 @@ func (cfg Config) SavePreferences(edited Preferences) (Config, error) {
 	if err := writeConfigFile(cfg.sidecar, append(data, '\n')); err != nil {
 		return Config{}, err
 	}
+	result.explicit = cfg.explicit
 	return result, nil
 }
 

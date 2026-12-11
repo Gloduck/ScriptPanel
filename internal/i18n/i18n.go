@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 
@@ -114,3 +115,14 @@ func (c *catalog) text(locale, key string) string {
 }
 
 func Text(locale, key string) string { return software.text(locale, key) }
+
+// Messages 将当前界面语言及英文回退文案交给浏览器，新增语言包无需修改网页代码。
+func Messages(locale string) map[string]string {
+	messages := maps.Clone(software.messages[fallback])
+	for key, text := range software.messages[software.match([]string{locale})] {
+		if text != "" {
+			messages[key] = text
+		}
+	}
+	return messages
+}

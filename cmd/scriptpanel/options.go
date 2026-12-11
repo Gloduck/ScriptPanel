@@ -16,16 +16,31 @@ import (
 type cliOptions struct {
 	settings.Config
 	action, toolID, functionID, answerFile string
+	webCommand, configFile                 string
+	foreground, follow                     bool
 	dryRun                                 bool
 	rules                                  *string
 }
 
+func (o cliOptions) sourcesOverride() []string {
+	if o.rules == nil {
+		return nil
+	}
+	if *o.rules == "" {
+		return []string{}
+	}
+	return []string{*o.rules}
+}
+
 func help(action string) {
-	if action != "run" {
+	if action == "" || action == "list" {
 		fmt.Println("Usage: scriptpanel [--config FILE] list [--rules SOURCE] [--lang LANG]")
 	}
-	if action != "list" {
+	if action == "" || action == "run" {
 		fmt.Println("Usage: scriptpanel [--config FILE] run --tool ID --function ID [options]")
+	}
+	if action == "" || action == "web" {
+		fmt.Println("Usage: scriptpanel [--config FILE] web [start|status|stop|restart|logs] [options]")
 	}
 	levels := logging.Names()
 	fmt.Printf(`
@@ -37,7 +52,7 @@ func help(action string) {
   --log-level LVL Set the log threshold (%s). Default: %s.
   -h, --help      Show this help.
 `, strings.Join(levels, ", "), levels[logging.Info])
-	if action != "list" {
+	if action == "" || action == "run" {
 		fmt.Println(`
 Run options:
   --tool ID       Select the tool.
@@ -45,6 +60,19 @@ Run options:
   --answers FILE  Read JSON form answers grouped by step ID.
   --dry-run       List steps in the function and its template calls, including
                   conditions and rollback, without running the workflow.`)
+	}
+	if action == "" || action == "web" {
+		fmt.Println(`
+Web options:
+  web, web start  Start in the background and print the listening address.
+  web status      Show the instance for this user and configuration file.
+  web stop        Stop the instance and wait for active work to finish rollback.
+  web restart     Stop, then start with the current config and command options.
+  web logs [-f]   Show the last 50 log lines. Use -f to follow, Ctrl+C to leave.
+  --foreground    Serve in this terminal (independent of background management).
+  --listen ADDR   Override web.listen (default 127.0.0.1:8080).
+                  Configure web.password before starting the server.
+                  The default web.username is admin.`)
 	}
 	fmt.Println(`
 Paths on the command line are relative to the current working directory.
@@ -95,13 +123,20 @@ func parseOptions(args []string) (cliOptions, error) {
 	if opts.action == "" {
 		return opts, flag.ErrHelp
 	}
-	if opts.action != "run" && opts.action != "list" {
+	if opts.action != "run" && opts.action != "list" && opts.action != "web" {
 		cfg, _ := settings.LoadFrom(configPath)
 		return opts, fmt.Errorf(i18n.Text(cfg.UILocale, "cli.options.unknownCommand"), opts.action)
 	}
 	fs := optionSet(opts.action, &configPath, &logLevel)
 	rules := fs.String("rules", "", "Rule source")
 	lang := fs.String("lang", "", "Preferred language")
+	var listen string
+	if opts.action == "web" {
+		opts.webCommand = "start"
+		fs.BoolVar(&opts.foreground, "foreground", false, "Serve in this terminal")
+		fs.BoolVar(&opts.follow, "f", false, "Follow the web log")
+		fs.StringVar(&listen, "listen", "", "HTTP listen address")
+	}
 	if opts.action == "run" {
 		fs.StringVar(&opts.toolID, "tool", "", "Tool ID")
 		fs.StringVar(&opts.functionID, "function", "", "Function ID")
@@ -111,13 +146,33 @@ func parseOptions(args []string) (cliOptions, error) {
 	if err := fs.Parse(root.Args()[1:]); err != nil {
 		return opts, err
 	}
+	if opts.action == "web" && fs.NArg() > 0 {
+		opts.webCommand = fs.Arg(0)
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return opts, err
+		}
+	}
+	opts.configFile = configPath
 	cfg, err := settings.LoadFrom(configPath)
-	if err != nil {
+	manageOnly := opts.webCommand == "status" || opts.webCommand == "stop" || opts.webCommand == "logs"
+	if err != nil && !manageOnly {
 		return opts, err
 	}
 	opts.Config = cfg
+	if opts.action == "web" {
+		switch opts.webCommand {
+		case "start", "restart", "status", "stop", "logs":
+		default:
+			return opts, fmt.Errorf(i18n.Text(cfg.UILocale, "cli.options.unknownCommand"), opts.webCommand)
+		}
+		if opts.foreground && opts.webCommand != "start" || opts.follow && opts.webCommand != "logs" {
+			return opts, errors.New(i18n.Text(cfg.UILocale, "cli.web.invalidOptions"))
+		}
+	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "listen":
+			opts.Web.Listen = listen
 		case "rules":
 			opts.rules = rules
 		case "lang":

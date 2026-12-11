@@ -15,11 +15,30 @@ import (
 	"scriptpanel/internal/i18n"
 )
 
+type WebConfig struct {
+	Listen   string `json:"listen"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (w WebConfig) Defaults() WebConfig {
+	if strings.TrimSpace(w.Listen) == "" {
+		w.Listen = "127.0.0.1:8080"
+	}
+	if w.Username == "" {
+		w.Username = "admin"
+	}
+	return w
+}
+
 type Config struct {
 	Preferences
-	Lang     string `json:"lang"`
-	UILocale string `json:"-"`
+	Web      WebConfig `json:"web"`
+	Lang     string    `json:"lang"`
+	UILocale string    `json:"-"`
 	sidecar  string
+	source   string
+	explicit bool
 }
 
 const configName = "scriptpanel.json"
@@ -79,7 +98,9 @@ func LoadFrom(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return file.effective("")
+	cfg, err := file.effective(absolute)
+	cfg.explicit = true
+	return cfg, err
 }
 
 type configFile struct {
@@ -149,6 +170,8 @@ func parseConfigFile(path string, data []byte) (configFile, error) {
 func (file configFile) effective(sidecar string) (Config, error) {
 	cfg := file.values
 	cfg.sidecar = sidecar
+	cfg.source = file.path
+	cfg.Web = cfg.Web.Defaults()
 	if dir := cfg.RuleDirectory; dir != "" && !filepath.IsAbs(dir) {
 		cfg.RuleDirectory = filepath.Join(filepath.Dir(file.path), dir)
 	}
@@ -163,6 +186,14 @@ func (file configFile) effective(sidecar string) (Config, error) {
 	}
 	cfg.UILocale = i18n.Resolve(cfg.UILanguage)
 	return cfg, nil
+}
+
+// SourcePath 返回实际加载配置的位置；使用内置默认值时返回便携配置的保存位置。
+func (cfg Config) SourcePath() string {
+	if cfg.source != "" {
+		return cfg.source
+	}
+	return cfg.sidecar
 }
 
 // Sources 返回当前配置指定的本地和远程规则来源，顺序与首页按钮一致。

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"scriptpanel/internal/engine"
 	"scriptpanel/internal/i18n"
@@ -280,13 +281,16 @@ func execute(args []string) error {
 	if err := cliLog.SetLevel(opts.LogLevel); err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if opts.action == "web" {
+		return runWeb(ctx, opts, args, cliLog)
+	}
 	cliLog.Logf(logging.Info, "%s", settings.PrivilegeLabel("en"))
+	override := opts.sourcesOverride()
 	sources := opts.Sources()
-	if opts.rules != nil {
-		sources = nil
-		if *opts.rules != "" {
-			sources = []string{*opts.rules}
-		}
+	if override != nil {
+		sources = override
 	}
 	if len(sources) == 0 {
 		message := i18n.Text(opts.UILocale, "cli.sources.notSelected")
@@ -296,8 +300,6 @@ func execute(args []string) error {
 		fmt.Fprintln(os.Stderr, message)
 		return nil
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	access := engine.GitHubAccess{Token: opts.GitHubToken, Proxy: opts.GitHubProxy, ProxyPrivate: opts.GitHubProxyPrivate}
 	loaded := access.LoadSources(ctx, sources)
 	if ctx.Err() != nil {
@@ -377,6 +379,9 @@ func execute(args []string) error {
 	return nil
 }
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "__web-worker" {
+		os.Exit(webWorker(os.Args[2:]))
+	}
 	if err := execute(os.Args[1:]); err != nil {
 		if !errors.Is(err, errReported) {
 			fmt.Fprintln(os.Stderr, err)
