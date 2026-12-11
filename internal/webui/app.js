@@ -276,10 +276,7 @@ let generation = 0,
   cancelling = false;
 function navigate() {
   clearTimeout(pollTimer);
-  delete $('workspace').dataset.catalog;
   $('workspace').classList.remove('executing');
-  $('ruleList').hidden = true;
-  $('ruleList').replaceChildren();
   if ($('picker').open) $('picker').close();
   notice('');
   formKey = '';
@@ -431,28 +428,20 @@ async function loadSource(item) {
     }
   }
 }
-const wideCatalog = matchMedia('(min-width: 761px)');
-wideCatalog.addEventListener('change', () => {
-  if ($('workspace').dataset.catalog) rule ? details(rule) : listRules();
-});
 function listRules() {
-  if (wideCatalog.matches && rules.length) {
-    details(rules[0]);
-    return;
-  }
   navigate();
   task = null;
   rule = null;
   sourceButtons();
   const area = screen(t(source.kind === 'github' ? 'github' : 'local'), source.label);
-  $('workspace').dataset.catalog = 'list';
-  if (!rules.length) area.append(element('p', t('noRules'), 'hint'));
-  ruleButtons(area);
-}
-function ruleButtons(area) {
+  if (!rules.length) {
+    area.append(element('p', t('noRules'), 'hint'));
+    return;
+  }
+  const grid = element('div', null, 'button-grid');
+  area.append(grid);
   for (const item of rules) {
     const b = button('', 'rule', () => details(item));
-    b.setAttribute('aria-pressed', String(rule?.id === item.id));
     const copy = element('span', null, 'entry');
     copy.append(element('strong', item.title), element('small', item.id));
     let glyph;
@@ -465,7 +454,7 @@ function ruleButtons(area) {
       glyph.setAttribute('aria-hidden', 'true');
     }
     b.append(glyph, copy, element('span', '→', 'arrow'));
-    area.append(b);
+    grid.append(b);
   }
 }
 function details(item) {
@@ -473,14 +462,7 @@ function details(item) {
   task = null;
   rule = item;
   sourceButtons();
-  $('workspace').dataset.catalog = 'details';
-  if (wideCatalog.matches) {
-    const list = $('ruleList');
-    list.hidden = false;
-    list.append(element('h2', t('main.rules')));
-    ruleButtons(list);
-  }
-  const area = screen(item.title, item.description, wideCatalog.matches ? null : listRules);
+  const area = screen(item.title, item.description, listRules);
   const groups = new Map();
   for (const fn of item.functions || []) {
     if (!groups.has(fn.group)) groups.set(fn.group, []);
@@ -488,10 +470,12 @@ function details(item) {
   }
   for (const [group, actions] of groups) {
     if (group) area.append(element('h2', group, 'group'));
+    const grid = element('div', null, 'button-grid');
+    area.append(grid);
     for (const action of actions) {
       const b = button(action.title, 'action', () => start(action));
       b.append(element('span', '→', 'arrow'));
-      area.append(b);
+      grid.append(b);
     }
   }
 }

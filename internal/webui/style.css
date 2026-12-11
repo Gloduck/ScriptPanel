@@ -259,19 +259,6 @@ aside {
 .executing aside {
   display: none;
 }
-@media (min-width: 761px) {
-  .panel[data-catalog='details'] {
-    grid-template-columns: minmax(230px, 32%) minmax(0, 1fr);
-  }
-  #ruleList {
-    margin-top: 24px;
-    overflow-wrap: anywhere;
-  }
-  #ruleList .rule[aria-pressed='true'] {
-    border-color: var(--teal);
-    background: #e4f2eb;
-  }
-}
 aside h2 {
   font-size: 13px;
   margin: 0 8px 15px;
@@ -557,6 +544,12 @@ progress {
 .running-status {
   margin: 8px 0 15px;
 }
+.button-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
 .rule,
 .action {
   display: flex;
@@ -568,7 +561,6 @@ progress {
   border-radius: 10px;
   background: #fff;
   padding: 16px;
-  margin: 10px 0;
   color: var(--ink);
 }
 .rule:hover,
@@ -613,6 +605,26 @@ progress {
   margin-top: 10px;
 }
 @media (max-width: 460px) {
+  .button-grid {
+    gap: 8px;
+  }
+  .rule,
+  .action {
+    min-width: 0;
+    gap: 6px;
+    padding: 10px;
+  }
+  .rule {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+  }
+  .rule .entry {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .rule .arrow {
+    grid-area: 1 / 2;
+  }
   body > header {
     flex-wrap: wrap;
     height: auto;
